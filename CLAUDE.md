@@ -158,6 +158,14 @@ Frontend estático no **Cloudflare Pages** (CDN, sem cold start) falando **diret
   `catTotals`: **todo o histórico, líquido** (reembolso abate). Sub sem lançamento não mostra nada (nem
   "—" nem zero). A soma das subs pode ficar **abaixo** do total da categoria quando há lançamento sem
   subcategoria — é diferença real, não erro.
+- **Criar categoria/subcategoria sem sair da tela** (`state.inl = {where, level}`; `catCreate`/`inlOpen`/
+  `inlCommit`/`inlCancel`/`inlNewHTML`): no **modal de transação** (tile tracejado "＋ Nova" na grade e pílula
+  "＋ nova" nas subs), na **edição do card da conciliação** e no **"Dividir"** (opção `__new__` "＋ Nova
+  categoria…/subcategoria…" no fim dos selects) abre um campo inline ali mesmo; Enter/Criar cria **e já
+  seleciona**, Esc fecha só o campo. `where` = `"modal"` | `"recon:<id>"` (redesenha só o card via
+  `reconPatchCards`) | `"sp:<idx>"` (parte do split). `catCreate` é a mesma gravação da aba Categorias
+  (`saveCatForm` usa ela): tira `|` do nome (quebraria os ids `c|tipo|nome`), reaproveita nome repetido sem
+  diferenciar maiúscula/acento, reembolso cria na árvore de **despesa** (`modalCatTipo`). Teste: `t_inl.js`.
 - **Dados reais, sem mock**: dashboard/Extrato/gráficos calculam das transações reais. `refMonthYM()` =
   último mês com receita/despesa (pula meses só-transferência); título/seletor de mês refletem ele.
   `TODAY_ISO` = data real de hoje (era fixa). Totais das categorias vêm de `catTotals()` (as linhas do

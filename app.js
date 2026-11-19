@@ -2158,7 +2158,7 @@ function reconCardHTML(r) {
           <div class="edit-row"><select data-recon-field="tipo">${Object.keys(TIPOS).map((k) => `<option ${k === r.sug.tipo ? "selected" : ""}>${TIPOS[k].label}</option>`).join("")}</select><input type="date" data-recon-field="data" value="${r.iso || ""}"></div>
           ${r.sug.tipo === "transferencia"
             ? `<div class="edit-row edit-tf"><select data-recon-field="origem">${acctOptions(r.sug.origem || r.sug.conta || state.reconAccount)}</select><span class="tf-mini">${ic("arrow-right", 14)}</span><select data-recon-field="destino">${acctOptions(r.sug.destino || "")}</select></div>`
-            : `<div class="edit-row"><select data-recon-field="cat">${catList.map((c) => `<option ${c.nome === r.sug.cat ? "selected" : ""}>${c.nome}</option>`).join("")}</select><select data-recon-field="sub">${["", ...subs].map((s) => `<option value="${s}" ${s === (r.sug.sub || "") ? "selected" : ""}>${s || "— sem subcategoria —"}</option>`).join("")}</select></div><select data-recon-field="conta">${acctOptions(r.sug.conta || r.sug.destino)}</select>${imvReconFieldHTML(r.sug)}<button class="sp-open-btn" data-recon-split="${r.id}" title="Ex.: um PIX que junta dois aluguéis">✂ Dividir em vários lançamentos</button>`}
+            : `<div class="edit-row"><select data-recon-field="cat">${catList.map((c) => `<option value="${attr(c.nome)}" ${c.nome === r.sug.cat ? "selected" : ""}>${_esc(c.nome)}</option>`).join("")}<option value="__new__">＋ Nova categoria…</option></select><select data-recon-field="sub">${["", ...subs].map((s) => `<option value="${attr(s)}" ${s === (r.sug.sub || "") ? "selected" : ""}>${s ? _esc(s) : "— sem subcategoria —"}</option>`).join("")}${curCat ? `<option value="__new__">＋ Nova subcategoria…</option>` : ""}</select></div>${inlIs("recon:" + r.id) ? inlNewHTML("recon:" + r.id, state.inl.level, r.sug.cat) : ""}<select data-recon-field="conta">${acctOptions(r.sug.conta || r.sug.destino)}</select>${imvReconFieldHTML(r.sug)}<button class="sp-open-btn" data-recon-split="${r.id}" title="Ex.: um PIX que junta dois aluguéis">✂ Dividir em vários lançamentos</button>`}
         </div>`;
     // de onde veio a sugestão: mostra o lançamento seu que serviu de régua (transparência > mágica)
     const learned = r.aprend && !isEdit
@@ -2704,13 +2704,14 @@ function modalHTML() {
   // grade de categorias (ícone) + subcategorias
   let catBlock = "";
   if (showCat) {
+    const novaCat = inlIs("modal", "cat");
     const tiles = catList.map((c) =>
-      `<button class="cat-tile ${f.cat === c.nome ? "on" : ""}" data-modal-cat="${c.nome}">${ic(catIconOf(c), 20)}<span>${c.nome}</span></button>`
-    ).join("");
+      `<button class="cat-tile ${f.cat === c.nome ? "on" : ""}" data-modal-cat="${attr(c.nome)}">${ic(catIconOf(c), 20)}<span>${_esc(c.nome)}</span></button>`
+    ).join("") + `<button class="cat-tile cat-tile-new${novaCat ? " on" : ""}" data-inl-open="modal|cat" type="button" title="Criar uma categoria sem sair daqui">${ic("plus", 20)}<span>Nova</span></button>`;
     const selObj = catList.find((c) => c.nome === f.cat);
-    const subs = selObj ? `<div class="sub-wrap"><div class="fld-label">Subcategoria</div><div class="sub-row">${selObj.subs.map((s) => `<button class="sub-pick ${f.sub === s ? "on" : ""}" data-modal-sub="${s}">${s}</button>`).join("")}</div></div>` : "";
+    const subs = selObj ? `<div class="sub-wrap"><div class="fld-label">Subcategoria</div><div class="sub-row">${selObj.subs.map((s) => `<button class="sub-pick ${f.sub === s ? "on" : ""}" data-modal-sub="${attr(s)}">${_esc(s)}</button>`).join("")}${inlIs("modal", "sub") ? "" : `<button class="sub-pick sub-pick-new" data-inl-open="modal|sub" type="button">${ic("plus", 13)} nova</button>`}</div>${inlIs("modal", "sub") ? inlNewHTML("modal", "sub", selObj.nome) : ""}</div>` : "";
     const lbl = `Categoria${tipo === "reembolso" ? ' <span class="lbl-hint">· de qual despesa voltou</span>' : ""}`;
-    catBlock = `<div class="cat-pick-wrap"><div class="fld-label">${lbl}</div><div class="cat-grid">${tiles}</div>${subs}</div>`;
+    catBlock = `<div class="cat-pick-wrap"><div class="fld-label">${lbl}</div><div class="cat-grid">${tiles}</div>${novaCat ? inlNewHTML("modal", "cat") : ""}${subs}</div>`;
   } else {
     catBlock = `<div class="cat-pick-wrap"><div class="transfer-fields"><label class="fld"><span class="fld-label">De</span><select data-field="origem">${acctOptions(f.origem)}</select></label><span class="tf-arrow">${ic("arrow-right", 18)}</span><label class="fld"><span class="fld-label">Para</span><select data-field="destino">${acctOptions(f.destino)}</select></label></div></div>`;
   }
@@ -2902,7 +2903,7 @@ function renderModal() {
 }
 
 /* handlers */
-function openModal() { state.modal = true; state.modalRecon = false; state.editTx = null; state.modalTipo = "despesa"; state.form = freshForm(); state.acctMenu = null; renderModal(); }
+function openModal() { state.inl = null; state.modal = true; state.modalRecon = false; state.editTx = null; state.modalTipo = "despesa"; state.form = freshForm(); state.acctMenu = null; renderModal(); }
 function openEditTx(id) {
   const t = state.tx.find((x) => String(x.id) === String(id)); if (!t) return;
   state.editTx = t.id;
@@ -2913,16 +2914,17 @@ function openEditTx(id) {
     data: t.iso || TODAY_ISO, origem: t.origem || "Conta Corrente", destino: t.destino || "Investimentos",
     reembolso: t.tipo === "reembolso", imovelId: t.imovelId || "", unidadeId: t.unidadeId || "",
   };
-  state.pop = null; state.modal = true; state.modalRecon = false;
+  state.pop = null; state.inl = null; state.modal = true; state.modalRecon = false;
   renderPop(); renderModal();
 }
-function closeModal() { state.modal = false; state.modalRecon = false; state.editTx = null; renderModal(); }
-function setTipo(k) { state.modalTipo = k; state.form.cat = ""; state.form.sub = ""; state.form.reembolso = false; state.form.imovelId = ""; state.form.unidadeId = ""; renderModal(); }
-function toggleReemb() { state.form.reembolso = !state.form.reembolso; state.form.cat = ""; state.form.sub = ""; state.form.imovelId = ""; state.form.unidadeId = ""; renderModal(); }
+function closeModal() { state.inl = null; state.modal = false; state.modalRecon = false; state.editTx = null; renderModal(); }
+function setTipo(k) { state.inl = null; state.modalTipo = k; state.form.cat = ""; state.form.sub = ""; state.form.reembolso = false; state.form.imovelId = ""; state.form.unidadeId = ""; renderModal(); }
+function toggleReemb() { state.inl = null; state.form.reembolso = !state.form.reembolso; state.form.cat = ""; state.form.sub = ""; state.form.imovelId = ""; state.form.unidadeId = ""; renderModal(); }
 function pickCat(nome) {
-  const list = state.modalTipo === "receita" ? catTree.receita : catTree.despesa;
+  const list = catTree[modalCatTipo()]; // reembolso escolhe na árvore de despesa
   const obj = list.find((c) => c.nome === nome);
-  state.form.cat = nome; state.form.sub = obj ? obj.subs[0] : "";
+  if (state.inl && state.inl.where === "modal") state.inl = null;
+  state.form.cat = nome; state.form.sub = (obj && obj.subs[0]) || "";
   if (nome !== IMV_CAT) { state.form.imovelId = ""; state.form.unidadeId = ""; } // imóvel só na categoria de imóvel de renda
   renderModal();
 }
@@ -3278,7 +3280,8 @@ function renderPop() {
       const subs = cur ? cur.subs : [];
       return `<div class="sp-part"><div class="sp-part-head"><span>Parte ${idx + 1}</span>${p.parts.length > 2 ? `<button class="sp-del" data-sp-del="${idx}" title="Remover">${ic("x", 13)}</button>` : ""}</div>
         <div class="sp-row"><div class="sp-val-wrap"><span>R$</span><input data-sp="${idx}|valor" value="${attr(part.valor)}" inputmode="decimal" placeholder="0,00"></div><select data-sp="${idx}|conta">${acctOptions(part.conta)}</select></div>
-        <div class="sp-row"><select data-sp="${idx}|cat">${catList.map((c) => `<option ${c.nome === part.cat ? "selected" : ""}>${_esc(c.nome)}</option>`).join("")}</select><select data-sp="${idx}|sub">${["", ...subs].map((s) => `<option value="${attr(s)}" ${s === (part.sub || "") ? "selected" : ""}>${s ? _esc(s) : "— sem subcategoria —"}</option>`).join("")}</select></div>
+        <div class="sp-row"><select data-sp="${idx}|cat">${catList.map((c) => `<option value="${attr(c.nome)}" ${c.nome === part.cat ? "selected" : ""}>${_esc(c.nome)}</option>`).join("")}<option value="__new__">＋ Nova categoria…</option></select><select data-sp="${idx}|sub">${["", ...subs].map((s) => `<option value="${attr(s)}" ${s === (part.sub || "") ? "selected" : ""}>${s ? _esc(s) : "— sem subcategoria —"}</option>`).join("")}${cur ? `<option value="__new__">＋ Nova subcategoria…</option>` : ""}</select></div>
+        ${inlIs("sp:" + idx) ? inlNewHTML("sp:" + idx, state.inl.level, part.cat) : ""}
         ${imvSplitFieldHTML(idx, part)}</div>`;
     }).join("");
     body = `<div class="sp-orig">Dividindo <b>${_esc(p.raw || "lançamento")}</b> · <b class="num">${fmtNum(p.total)}</b></div>
@@ -3296,7 +3299,7 @@ function renderPop() {
   el.innerHTML = `<div class="overlay" id="pop-overlay"><div class="modal pop-modal${wide}"><div class="modal-head"><h3>${title}</h3><button class="x" data-pop-close>${ic("x", 18)}</button></div><div class="pop-body">${body}</div>${foot ? `<div class="pop-foot">${foot}</div>` : ""}</div></div>`;
   if (p.kind !== "assetImport" && p.kind !== "reconSplit") { const first = el.querySelector("input"); if (first) first.focus(); }
 }
-function closePop() { state.pop = null; renderPop(); }
+function closePop() { if (state.inl && state.inl.where.startsWith("sp:")) state.inl = null; state.pop = null; renderPop(); }
 function openTxPop(id) { state.pop = { kind: "tx", id: String(id) }; renderPop(); }
 function delTx(id) { const t = state.tx.find((x) => String(x.id) === String(id)); if (t) applyTxToBalance(t, -1); state.tx = state.tx.filter((x) => String(x.id) !== String(id)); refreshSideNet(); closePop(); renderView(); }
 function openAcctForm() { state.pop = { kind: "acctForm" }; renderPop(); }
@@ -3587,11 +3590,72 @@ function invRefreshQuotes() {
 }
 function openCatForm(tipo, parent) { state.pop = { kind: "catForm", tipo, parent: parent || null }; renderPop(); }
 function saveCatForm() {
-  const p = state.pop, inp = document.querySelector('[data-cf="nome"]'), nome = inp ? inp.value.trim() : "";
-  if (!nome) { if (inp) inp.focus(); return; }
-  if (p.parent) { const node = catTree[p.tipo].find((c) => c.nome === p.parent); if (node && !node.subs.includes(nome)) node.subs.push(nome); }
-  else if (!catTree[p.tipo].some((c) => c.nome === nome)) catTree[p.tipo].push({ nome, subs: [], total: 0 });
+  const p = state.pop, inp = document.querySelector('[data-cf="nome"]');
+  if (!catCreate(p.tipo, p.parent, inp ? inp.value : "")) { if (inp) inp.focus(); return; }
   closePop(); renderView();
+}
+/* ── criar categoria/subcategoria NA HORA, sem sair da tela (modal de transação, edição do card da
+   conciliação e editor "Dividir"). Um campo inline aparece no próprio lugar da escolha; criar já
+   seleciona o que foi criado. `state.inl = { where: "modal" | "recon:<id>" | "sp:<idx>", level: "cat"|"sub" }`.
+   A gravação é a mesma da aba Categorias (catTree → scheduleSave → sync), então aparece lá e no Histórico. */
+const _catKey = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+// limpa o nome: "|" quebraria os ids determinísticos (c|tipo|nome) e os data-attrs "tipo|cat|sub"
+function catNomeLimpo(s) { return String(s || "").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, 40); }
+// cria (ou reaproveita, sem diferenciar maiúscula/acento) e devolve o nome efetivo; "" = nome vazio
+function catCreate(tipo, parent, nomeCru) {
+  const nome = catNomeLimpo(nomeCru); if (!nome) return "";
+  const arr = catTree[tipo === "receita" ? "receita" : "despesa"];
+  if (parent) {
+    const node = arr.find((c) => c.nome === parent); if (!node) return "";
+    const ja = node.subs.find((s) => _catKey(s) === _catKey(nome)); if (ja) return ja;
+    node.subs.push(nome);
+  } else {
+    const ja = arr.find((c) => _catKey(c.nome) === _catKey(nome)); if (ja) return ja.nome;
+    arr.push({ nome, subs: [], total: 0 });
+  }
+  mclog("categoria criada", { tipo, parent: parent || "", nome });
+  scheduleSave();
+  return nome;
+}
+function inlIs(where, level) { return !!state.inl && state.inl.where === where && (!level || state.inl.level === level); }
+function inlNewHTML(where, level, parent) {
+  const ph = level === "sub" ? "Nome da nova subcategoria" : "Nome da nova categoria";
+  const hint = level === "sub" && parent ? `<div class="inl-hint">nova subcategoria dentro de <b>${_esc(parent)}</b></div>` : "";
+  return `<div class="inl-new" data-inl-where="${attr(where)}" data-inl-level="${level}">${hint}<div class="inl-row"><input data-inl-input placeholder="${ph}" maxlength="40" autocomplete="off" enterkeyhint="done"><button class="inl-ok" data-inl-ok type="button">${ic("check", 14)} Criar</button><button class="inl-x" data-inl-cancel type="button" aria-label="Cancelar">${ic("x", 14)}</button></div></div>`;
+}
+function inlFocus() { setTimeout(() => { const i = document.querySelector("[data-inl-input]"); if (i) i.focus(); }, 0); }
+function inlRerender(where) {
+  if (where === "modal") renderModal();
+  else if (where.startsWith("recon:")) reconPatchCards([where.slice(6)]);
+  else if (where.startsWith("sp:")) setTimeout(renderPop, 0);
+}
+function inlOpen(where, level) { state.inl = { where, level }; inlRerender(where); inlFocus(); }
+function inlCancel() { const w = state.inl && state.inl.where; state.inl = null; if (w) inlRerender(w); }
+// árvore usada no modal: reembolso escolhe categoria de DESPESA
+function modalCatTipo() { return state.modalTipo === "receita" && !state.form.reembolso ? "receita" : "despesa"; }
+function inlCommit() {
+  const box = document.querySelector("[data-inl-where]"); if (!box || !state.inl) return;
+  const inp = box.querySelector("[data-inl-input]"), where = box.dataset.inlWhere, level = box.dataset.inlLevel;
+  let tipo, alvo; // alvo = objeto com {cat, sub} (+ imovelId/unidadeId) que recebe a escolha
+  if (where === "modal") { tipo = modalCatTipo(); alvo = state.form; }
+  else if (where.startsWith("recon:")) {
+    const id = where.slice(6), r = state.recon.find((x) => String(x.id) === id); if (!r) return inlCancel();
+    // preserva descrição/data digitadas no card (o card vai ser redesenhado)
+    const scope = document.querySelector(`[data-recon-id="${id}"]`);
+    if (scope) { const d = scope.querySelector('[data-recon-field="desc"]'); if (d) r.raw = d.value; const dt = scope.querySelector('[data-recon-field="data"]'); if (dt) r.iso = dt.value; }
+    tipo = r.sug.tipo; alvo = r.sug;
+  } else if (where.startsWith("sp:")) {
+    const p = state.pop; if (!p || p.kind !== "reconSplit") return inlCancel();
+    p.parts.forEach((part, i) => { const v = document.querySelector(`[data-sp="${i}|valor"]`); if (v) part.valor = v.value; }); // não perde valor digitado
+    tipo = p.tipo; alvo = p.parts[+where.slice(3)]; if (!alvo) return inlCancel();
+  } else return;
+  const nome = catCreate(tipo, level === "sub" ? alvo.cat : null, inp ? inp.value : "");
+  if (!nome) { if (inp) inp.focus(); return; }
+  if (level === "sub") alvo.sub = nome;
+  else { alvo.cat = nome; alvo.sub = ""; if (nome !== IMV_CAT) { alvo.imovelId = ""; alvo.unidadeId = ""; } }
+  state.inl = null;
+  inlRerender(where);
+  if (where === "modal") updateSaveEnabled();
 }
 /* donut de categorias: navegação, seleção, lançamentos */
 function openDonutTx(arg) { const [tipo, cat, sub] = arg.split("|"); state.pop = { kind: "catTx", tipo, cat, sub: sub || null, ym: dashMonthYM() }; renderPop(); }
@@ -3703,6 +3767,11 @@ function pcHide(pc) { if (!pc) return; pc.querySelectorAll(".pc-dot.on").forEach
 function reconFieldChange(id, field, value) {
   mclog("conciliação: trocar campo", { campo: field, valor: String(value).slice(0, 40), id });
   const r = state.recon.find((x) => String(x.id) === String(id)); if (!r) return;
+  if ((field === "cat" || field === "sub") && value === "__new__") { // "＋ Nova…" no select → campo inline no card
+    const scope = document.querySelector(`[data-recon-id="${id}"]`);
+    if (scope) { const d = scope.querySelector('[data-recon-field="desc"]'); if (d) r.raw = d.value; const dt = scope.querySelector('[data-recon-field="data"]'); if (dt) r.iso = dt.value; }
+    inlOpen("recon:" + id, field); return;
+  }
   if (field === "sub") { r.sug.sub = value; return; }
   if (field === "conta") { r.sug.conta = value; return; }
   if (field === "origem") { r.sug.origem = value; return; }
@@ -3714,6 +3783,7 @@ function reconFieldChange(id, field, value) {
   const scope = document.querySelector(`[data-recon-id="${id}"]`);
   if (scope) { const d = scope.querySelector('[data-recon-field="desc"]'); if (d) r.raw = d.value; const dt = scope.querySelector('[data-recon-field="data"]'); if (dt) r.iso = dt.value; }
   if (field === "tipo") {
+    if (inlIs("recon:" + id)) state.inl = null; // a árvore mudou (receita⇄despesa)
     const tipoKey = Object.keys(TIPOS).find((k) => TIPOS[k].label === value) || value;
     r.sug.tipo = tipoKey;
     if (tipoKey !== "transferencia") { const list = catTree[tipoKey === "receita" ? "receita" : "despesa"]; r.sug.cat = list[0] ? list[0].nome : ""; r.sug.sub = ""; }
@@ -3733,7 +3803,7 @@ function reconPatchFromEdit(id, r0) {
   if (!scope) return {};
   const val = (f) => { const el = scope.querySelector(`[data-recon-field="${f}"]`); return el ? el.value : null; };
   const tipoKey = Object.keys(TIPOS).find((k) => TIPOS[k].label === val("tipo")) || r0.sug.tipo;
-  const patch = { sug: { ...r0.sug, tipo: tipoKey, cat: val("cat") || r0.sug.cat, sub: val("sub") != null ? val("sub") : r0.sug.sub, conta: val("conta") || r0.sug.conta, origem: val("origem") || r0.sug.origem, destino: val("destino") || r0.sug.destino, imovelId: val("imovelId") != null ? val("imovelId") : r0.sug.imovelId, unidadeId: val("unidadeId") != null ? val("unidadeId") : r0.sug.unidadeId } };
+  const patch = { sug: { ...r0.sug, tipo: tipoKey, cat: (val("cat") !== "__new__" && val("cat")) || r0.sug.cat, sub: val("sub") != null && val("sub") !== "__new__" ? val("sub") : r0.sug.sub, conta: val("conta") || r0.sug.conta, origem: val("origem") || r0.sug.origem, destino: val("destino") || r0.sug.destino, imovelId: val("imovelId") != null ? val("imovelId") : r0.sug.imovelId, unidadeId: val("unidadeId") != null ? val("unidadeId") : r0.sug.unidadeId } };
   const desc = val("desc"); if (desc != null && desc.trim()) patch.raw = desc.trim();
   const data = val("data"); if (data) patch.iso = data;
   return patch;
@@ -3844,6 +3914,10 @@ function reconSplitRefresh() { // atualiza só a barra de soma + o estado do bot
 function reconSplitField(idx, field, value) {
   const p = state.pop; if (!p || p.kind !== "reconSplit") return;
   const part = p.parts[idx]; if (!part) return;
+  if ((field === "cat" || field === "sub") && value === "__new__") {
+    p.parts.forEach((pt, i) => { const v = document.querySelector(`[data-sp="${i}|valor"]`); if (v) pt.valor = v.value; });
+    inlOpen("sp:" + idx, field); return;
+  }
   part[field] = value;
   if (field === "cat") { part.sub = ""; if (value !== IMV_CAT) { part.imovelId = ""; part.unidadeId = ""; } } // saiu de imóvel de renda → limpa imóvel
   if (field === "imovelId") part.unidadeId = "";
@@ -4581,6 +4655,11 @@ function wire() {
     if (e.target.id === "drill-overlay") { closeDrill(); return; }
     if (e.target.id === "pop-overlay") { closePop(); return; }
     if (e.target.closest("[data-pop-close]")) { closePop(); return; }
+    // criar categoria/subcategoria inline (modal de transação / conciliação / dividir)
+    const ino = e.target.closest("[data-inl-open]");
+    if (ino) { const [w, lv] = ino.dataset.inlOpen.split("|"); if (inlIs(w, lv)) inlCancel(); else inlOpen(w, lv); return; }
+    if (e.target.closest("[data-inl-ok]")) { inlCommit(); return; }
+    if (e.target.closest("[data-inl-cancel]")) { inlCancel(); return; }
     const txo = e.target.closest("[data-tx-open]");
     if (txo) { openTxPop(txo.dataset.txOpen); return; }
     const txda = e.target.closest("[data-tx-del-ask]");
@@ -4835,6 +4914,10 @@ function wire() {
     updateSaveEnabled();
   });
   document.addEventListener("keydown", (e) => {
+    if (e.target.closest && e.target.closest("[data-inl-input]")) { // campo "nova categoria" inline
+      if (e.key === "Enter") { e.preventDefault(); inlCommit(); return; }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); inlCancel(); return; }
+    }
     if (e.key !== "Escape") return;
     if (state.pop) closePop();
     else if (state.modal) closeModal();
