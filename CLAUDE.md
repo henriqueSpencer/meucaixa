@@ -643,6 +643,14 @@ dado velho no `reconCommit` — o "push fantasma"), mas **só re-renderiza quand
 (`busy = state.modal || state.imported`). Ações do próprio usuário (aceitar/ignorar/editar) seguem
 re-renderizando normalmente — o guard é só no callback de stale.
 
+**Sentido da transferência vem do SINAL do extrato** (`reconTf`/`reconTfContra`/`reconTfSetContra`, usados em
+`reconEffect`, `reconToTx`, no resumo do card e na edição): numa linha do extrato a conta conciliada é a ORIGEM se
+saiu (`valor<0`) e o DESTINO se entrou — a edição mostra esse lado **fixo** (`.tf-fixed`, "saiu desta conta para" /
+"entrou nesta conta vindo de") e só a contrapartida é select (`data-recon-field="contra"`); se o par vier invertido,
+desinverte. Antes eram 2 selects livres e nada conferia: um "Dinheiro reservado Casa" (−42) gravado como Caixinha →
+Mercado Pago deixou o saldo R$ 84 acima do banco (incidente 19/11/2026, achado batendo o PDF linha a linha). Itens
+`manual` seguem como o usuário escolheu (o sinal deles já deriva do sentido em `formToRecon`). Teste: `t_tf.js`.
+
 **Trocar a conta depois de importar** (`reconSwitchAccount`, `<select data-recon-acct>` no lugar do nome em
 "Conciliando"): antes só dava pelo "Reimportar", que jogava fora os arquivos — e a conta pré-selecionada é a 1ª
 da lista, fácil de passar batido. Relê o extrato (`buildRecon`) pra conta nova (card-flip/match/dedup dependem

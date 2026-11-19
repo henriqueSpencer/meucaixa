@@ -1905,8 +1905,28 @@ function viewTransacoes() {
   <p class="foot-note"><span style="color:${C.transfer}">${ic("transfer", 13)}</span> Transferências aparecem na lista, mas <b>não somam em receitas nem despesas</b> — só movem saldo entre contas.</p>`;
 }
 
+// Transferência que veio do EXTRATO: o sinal da linha já diz de que lado está a conta conciliada
+// (saiu ⇒ ela é a ORIGEM; entrou ⇒ é o DESTINO) — só a contrapartida é escolha do usuário. Antes os dois
+// lados eram selects livres e nada conferia o sentido: um "Dinheiro reservado" (saída) gravado como
+// Caixinha → Mercado Pago somou +42 em vez de −42 e deixou o saldo R$ 84 acima do banco, calado (bug real,
+// 31/10/2026). Aqui o sentido é desinvertido sempre. Item manual (`manual`) deriva o sinal do sentido
+// escolhido (formToRecon), então segue como o usuário mandou.
+function reconTf(r) {
+  const s = r.sug, acc = state.reconAccount, o = s.origem || s.conta || "", d = s.destino || "";
+  if (r.manual || !acc) return { origem: o, destino: d };
+  const sai = r.valor < 0;
+  if (sai ? o === acc : d === acc) return { origem: o, destino: d };
+  if (sai ? d === acc : o === acc) return { origem: d, destino: o }; // invertida → desinverte
+  return sai ? { origem: acc, destino: d } : { origem: o, destino: acc }; // nenhum lado era a conta
+}
+// lado escolhível (contrapartida) de uma transferência do extrato
+function reconTfContra(r) { const tf = reconTf(r); return r.valor < 0 ? tf.destino : tf.origem; }
+function reconTfSetContra(r, conta) {
+  const acc = state.reconAccount;
+  if (r.valor < 0) { r.sug.origem = acc; r.sug.destino = conta; } else { r.sug.origem = conta; r.sug.destino = acc; }
+}
 function reconEffect(r) {
-  if (r.sug.tipo === "transferencia") { if (r.sug.destino === state.reconAccount) return Math.abs(r.valor); if (r.sug.origem === state.reconAccount) return -Math.abs(r.valor); return 0; }
+  if (r.sug.tipo === "transferencia") { const tf = reconTf(r); if (tf.destino === state.reconAccount) return Math.abs(r.valor); if (tf.origem === state.reconAccount) return -Math.abs(r.valor); return 0; }
   return r.valor; // já assinado (despesa negativa, receita positiva)
 }
 // avaliador aritmético seguro (só + − × ÷ e parênteses), SEM eval/Function. Recebe uma expressão
@@ -2152,12 +2172,15 @@ function reconCardHTML(r) {
     const curCat = catList.find((c) => c.nome === r.sug.cat);
     const subs = curCat ? curCat.subs : [];
     const sug = !isEdit
-      ? `<div class="sug-body">${badgeHTML(r.sug.tipo, true)}${r.sug.tipo === "transferencia" ? `<span class="sug-cat">${r.sug.origem} ${ic("arrow-right", 12)} ${r.sug.destino}</span>` : `<span class="sug-cat">${r.sug.cat}${r.sug.sub ? ` <span class="dot">·</span> <span class="muted2">${r.sug.sub}</span>` : ""} <span class="dot">·</span> ${r.sug.conta}</span>`}${imvReconTag(r.sug)}</div>`
+      ? `<div class="sug-body">${badgeHTML(r.sug.tipo, true)}${r.sug.tipo === "transferencia" ? `<span class="sug-cat">${_esc(reconTf(r).origem)} ${ic("arrow-right", 12)} ${_esc(reconTf(r).destino || "escolha a conta")}</span>` : `<span class="sug-cat">${r.sug.cat}${r.sug.sub ? ` <span class="dot">·</span> <span class="muted2">${r.sug.sub}</span>` : ""} <span class="dot">·</span> ${r.sug.conta}</span>`}${imvReconTag(r.sug)}</div>`
       : `<div class="edit-body">
           <input data-recon-field="desc" value="${attr(r.raw)}" placeholder="Descrição">
           <div class="edit-row"><select data-recon-field="tipo">${Object.keys(TIPOS).map((k) => `<option ${k === r.sug.tipo ? "selected" : ""}>${TIPOS[k].label}</option>`).join("")}</select><input type="date" data-recon-field="data" value="${r.iso || ""}"></div>
           ${r.sug.tipo === "transferencia"
-            ? `<div class="edit-row edit-tf"><select data-recon-field="origem">${acctOptions(r.sug.origem || r.sug.conta || state.reconAccount)}</select><span class="tf-mini">${ic("arrow-right", 14)}</span><select data-recon-field="destino">${acctOptions(r.sug.destino || "")}</select></div>`
+            ? (r.manual
+              ? `<div class="edit-row edit-tf"><select data-recon-field="origem">${acctOptions(r.sug.origem || r.sug.conta || state.reconAccount)}</select><span class="tf-mini">${ic("arrow-right", 14)}</span><select data-recon-field="destino">${acctOptions(r.sug.destino || "")}</select></div>`
+              // do extrato: o lado da conta conciliada é fixo (vem do sinal da linha); só a contrapartida é escolhida
+              : (() => { const sai = r.valor < 0, fixo = `<span class="tf-fixed" title="${sai ? "Saiu" : "Entrou"} nesta conta, pelo extrato">${_esc(state.reconAccount)}</span>`, sel = `<select data-recon-field="contra">${acctOptions(reconTfContra(r))}</select>`; return `<div class="tf-lead">${sai ? "saiu desta conta para" : "entrou nesta conta vindo de"}</div><div class="edit-row edit-tf">${sai ? fixo : sel}<span class="tf-mini">${ic("arrow-right", 14)}</span>${sai ? sel : fixo}</div>`; })())
             : `<div class="edit-row"><select data-recon-field="cat">${catList.map((c) => `<option value="${attr(c.nome)}" ${c.nome === r.sug.cat ? "selected" : ""}>${_esc(c.nome)}</option>`).join("")}<option value="__new__">＋ Nova categoria…</option></select><select data-recon-field="sub">${["", ...subs].map((s) => `<option value="${attr(s)}" ${s === (r.sug.sub || "") ? "selected" : ""}>${s ? _esc(s) : "— sem subcategoria —"}</option>`).join("")}${curCat ? `<option value="__new__">＋ Nova subcategoria…</option>` : ""}</select></div>${inlIs("recon:" + r.id) ? inlNewHTML("recon:" + r.id, state.inl.level, r.sug.cat) : ""}<select data-recon-field="conta">${acctOptions(r.sug.conta || r.sug.destino)}</select>${imvReconFieldHTML(r.sug)}<button class="sp-open-btn" data-recon-split="${r.id}" title="Ex.: um PIX que junta dois aluguéis">✂ Dividir em vários lançamentos</button>`}
         </div>`;
     // de onde veio a sugestão: mostra o lançamento seu que serviu de régua (transparência > mágica)
@@ -3775,6 +3798,7 @@ function reconFieldChange(id, field, value) {
   if (field === "sub") { r.sug.sub = value; return; }
   if (field === "conta") { r.sug.conta = value; return; }
   if (field === "origem") { r.sug.origem = value; return; }
+  if (field === "contra") { reconTfSetContra(r, value); return; }
   if (field === "destino") { r.sug.destino = value; return; }
   if (field === "desc") { r.raw = value; return; }
   if (field === "data") { r.iso = value; return; }
@@ -3787,6 +3811,11 @@ function reconFieldChange(id, field, value) {
     const tipoKey = Object.keys(TIPOS).find((k) => TIPOS[k].label === value) || value;
     r.sug.tipo = tipoKey;
     if (tipoKey !== "transferencia") { const list = catTree[tipoKey === "receita" ? "receita" : "despesa"]; r.sug.cat = list[0] ? list[0].nome : ""; r.sug.sub = ""; }
+    else if (!r.manual && state.reconAccount) { // do extrato: a conta conciliada fica no lado que o sinal manda
+      const ativas = accounts.filter((a) => !a.arquivada && a.nome !== state.reconAccount);
+      const atual = [r.sug.origem, r.sug.destino].find((n) => n && n !== state.reconAccount);
+      reconTfSetContra(r, atual || (ativas[0] && ativas[0].nome) || "");
+    }
     else { const ativas = accounts.filter((a) => !a.arquivada); r.sug.origem = r.sug.origem || r.sug.conta || state.reconAccount || (ativas[0] && ativas[0].nome); r.sug.destino = r.sug.destino || (ativas.find((a) => a.nome !== r.sug.origem) || {}).nome || ""; }
   } else if (field === "cat") { r.sug.cat = value; r.sug.sub = ""; }
   else if (field === "imovelId") { r.sug.imovelId = value; r.sug.unidadeId = ""; } // troca imóvel → some/aparece a unidade
@@ -3804,6 +3833,7 @@ function reconPatchFromEdit(id, r0) {
   const val = (f) => { const el = scope.querySelector(`[data-recon-field="${f}"]`); return el ? el.value : null; };
   const tipoKey = Object.keys(TIPOS).find((k) => TIPOS[k].label === val("tipo")) || r0.sug.tipo;
   const patch = { sug: { ...r0.sug, tipo: tipoKey, cat: (val("cat") !== "__new__" && val("cat")) || r0.sug.cat, sub: val("sub") != null && val("sub") !== "__new__" ? val("sub") : r0.sug.sub, conta: val("conta") || r0.sug.conta, origem: val("origem") || r0.sug.origem, destino: val("destino") || r0.sug.destino, imovelId: val("imovelId") != null ? val("imovelId") : r0.sug.imovelId, unidadeId: val("unidadeId") != null ? val("unidadeId") : r0.sug.unidadeId } };
+  const contra = val("contra"); if (contra != null && patch.sug.tipo === "transferencia") reconTfSetContra({ valor: r0.valor, sug: patch.sug }, contra);
   const desc = val("desc"); if (desc != null && desc.trim()) patch.raw = desc.trim();
   const data = val("data"); if (data) patch.iso = data;
   return patch;
@@ -4571,7 +4601,7 @@ function reconPlug() {
 function reconToTx(r) {
   const iso = r.iso || TODAY_ISO, tipo = r.sug.tipo;
   const base = { id: Date.now() + (_txSeq++), data: dataBR(iso), iso, desc: r.raw || TIPOS[tipo].label, tipo, status: "conciliado" };
-  if (tipo === "transferencia") return { ...base, origem: r.sug.origem || r.sug.conta, destino: r.sug.destino || "—", valor: Math.abs(r.valor) };
+  if (tipo === "transferencia") { const tf = reconTf(r); return { ...base, origem: tf.origem, destino: tf.destino || "—", valor: Math.abs(r.valor) }; }
   const list = tipo === "receita" ? catTree.receita : catTree.despesa, catObj = list.find((c) => c.nome === r.sug.cat);
   const tx = { ...base, cat: r.sug.cat, sub: r.sug.sub || (catObj && catObj.subs[0]) || "", conta: r.sug.conta, valor: tipo === "despesa" ? -Math.abs(r.valor) : Math.abs(r.valor) };
   if (imvEnabled() && r.sug.imovelId && r.sug.cat === IMV_CAT) { tx.imovelId = r.sug.imovelId; if (r.sug.unidadeId) tx.unidadeId = r.sug.unidadeId; } // etiqueta ao imóvel só na categoria certa
