@@ -151,6 +151,13 @@ Frontend estático no **Cloudflare Pages** (CDN, sem cold start) falando **diret
   **Histórico** (`HIST_FIELDS.conta_no_mes`). Default `true` em todo mundo — ligar a chave é ato do
   usuário, migração nenhuma mexe em número existente. No `store.js` só a **categoria-pai** carrega o flag
   (subs herdam) e `rowsToModel` só grava `contaNoMes` quando é `false`.
+- **Total por subcategoria na aba Categorias** (`subTotals(tipo)` → mapa `"cat|sub"`; `.sub-val` DENTRO da
+  própria pílula): número miúdo e apagado no fim de cada pílula em `fmtCompact` (850 · 1,2k · 12k), valor
+  exato no `title` do botão. Fica dentro da pílula de propósito — pedido do usuário ("de maneira discreta,
+  que não dificulte a visualização"); virar linha/tabela à parte foi descartado. Mesma régua do
+  `catTotals`: **todo o histórico, líquido** (reembolso abate). Sub sem lançamento não mostra nada (nem
+  "—" nem zero). A soma das subs pode ficar **abaixo** do total da categoria quando há lançamento sem
+  subcategoria — é diferença real, não erro.
 - **Dados reais, sem mock**: dashboard/Extrato/gráficos calculam das transações reais. `refMonthYM()` =
   último mês com receita/despesa (pula meses só-transferência); título/seletor de mês refletem ele.
   `TODAY_ISO` = data real de hoje (era fixa). Totais das categorias vêm de `catTotals()` (as linhas do
@@ -241,6 +248,17 @@ tag e limpe as tabelas.
   tabela), então sem ordenar a aba Transações mostrava 300 lançamentos arbitrários dizendo serem "os
   mais recentes" e "Últimas transações" no dashboard mostrava lançamentos velhos. Se criar outro
   caminho que insere em `state.tx`, chame `sortTx()`.
+- **`status` do LANÇAMENTO (`pendente`/`conciliado`) é só PROCEDÊNCIA — não afeta NENHUM número.**
+  `saveTx` carimba `pendente` no que o usuário cria à mão; `reconToTx` carimba `conciliado` no que nasce
+  da conciliação; **editar preserva** o status original (`orig ? orig.status : "pendente"`) e o
+  `rowsToModel` assume `conciliado` quando a coluna vem nula. É lido em exatamente **3 lugares**: a
+  etiqueta na lista de transações, a linha "Status" no detalhe do lançamento e o `findReconMatch` (que só
+  exclui o valor legado `"importado"`). Saldo da conta, patrimônio, Visão geral, gráficos e relatórios
+  **ignoram** o campo — um pendente conta exatamente igual a um conciliado, e não existe UI pra alternar.
+  Não confundir com o `status` do **item de conciliação** (`pendente`/`conciliado`/`ignorado`), que é
+  outro campo, vive só em `state.recon` e esse sim manda no saldo projetado. Ordem de grandeza real
+  (nov/2026, conta principal): 3.250 conciliados × 2 pendentes — pendente é raro e chama atenção, mas
+  **não** quer dizer "não pago".
 - **Conta "fora do total"** (`a.foraTotal` ⇄ coluna `accounts.fora_total`, migração `accounts_fora_total`;
   chave `.af-flag` com rótulo no card da conta financeira + item no ⋯; `toggleAcctFora`): tira a conta do
   **Total** das contas financeiras (aba Contas, que mostra "fora: R$ X em N contas") e do **caixa disponível/
