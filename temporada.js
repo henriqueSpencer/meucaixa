@@ -13,17 +13,24 @@ function tmpData() {
   if (!state.prefs.temporada) state.prefs.temporada = { enabled: false };
   const d = state.prefs.temporada;
   if (!d.noites) d.noites = {}; if (!d.naoRec) d.naoRec = []; if (!d.socios) d.socios = [];
+  if (!d.reservas) d.reservas = []; if (!d.repasses) d.repasses = [];
   return d;
 }
 function tmpEnabled() { return !!(state.prefs && state.prefs.temporada && state.prefs.temporada.enabled); }
 function tmpUI() { if (!state.tmp) state.tmp = { ym: null, open: {} }; return state.tmp; }
 function tmpSave() { scheduleSave(); renderViewSoon(); }
-function tmpMonths() { return monthsAxis(); }
+// meses navegáveis: os do extrato + os que têm reserva do Airbnb (inclusive futuros, pra ver o que já está vendido)
+function tmpMonths() {
+  const s = new Set(monthsAxis());
+  tmpData().reservas.forEach((r) => { for (let ym = (r.i || "").slice(0, 7); ym && ym <= (r.f || "").slice(0, 7); ym = tmpYmNext(ym)) s.add(ym); });
+  return [...s].sort();
+}
+const tmpYmNext = (ym) => { const [y, m] = ym.split("-").map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`; };
 // mês em foco: o escolhido; senão o último mês COM lançamento (relatório costuma ser do mês fechado)
 function tmpYM() {
   const ms = tmpMonths(), ui = tmpUI();
   if (ui.ym && ms.includes(ui.ym)) return ui.ym;
-  const com = txMonths(); return com.length ? com[com.length - 1] : TODAY_ISO.slice(0, 7);
+  const hoje = TODAY_ISO.slice(0, 7), com = txMonths().filter((m) => m <= hoje); return com.length ? com[com.length - 1] : hoje;
 }
 const tmpR = (v) => "R$ " + Math.round(Math.abs(numOr0(v))).toLocaleString("pt-BR");
 const tmpRS = (v) => (numOr0(v) < 0 ? "−" : "") + tmpR(v);
@@ -50,12 +57,16 @@ function tmpCalc(ym) {
   const recorr = desp.filter((o) => !nr.has(o.nome)), naoRec = desp.filter((o) => nr.has(o.nome));
   const rec = soma(recCats), cRec = soma(recorr), cNao = soma(naoRec), custos = cRec + cNao;
   const [y, m] = ym.split("-").map(Number); const dias = new Date(y, m, 0).getDate();
-  const noites = Math.max(0, numOr0(d.noites[ym]));
+  const ab = tmpAirbnbMes(ym), doAirbnb = !!(ab && ab.noites > 0);
+  const noites = doAirbnb ? ab.noites : Math.max(0, numOr0(d.noites[ym]));
   return {
+    ab, doAirbnb,
     ym, rec, recCats, recorr, naoRec, cRec, cNao, custos, resultado: rec - custos,
     margem: rec > 0 ? (rec - custos) / rec : null,
     invCats, invest: soma(invCats),
-    dias, noites, ocup: noites ? Math.min(1, noites / dias) : null, diaria: noites ? rec / noites : null,
+    dias, noites, ocup: noites ? Math.min(1, noites / dias) : null,
+    // com reservas do Airbnb: diária = o que o hóspede pagou por noite, sem a limpeza; sem elas: receita do banco ÷ noites digitadas
+    diaria: !noites ? null : doAirbnb ? (ab.bruto - ab.limp) / noites : rec / noites,
     vazio: !recCats.length && !desp.length && !invCats.length,
   };
 }
@@ -65,7 +76,7 @@ function tmpMedia(ym) {
   const cs = ms.map(tmpCalc), n = cs.length, avg = (k) => cs.reduce((s, c) => s + c[k], 0) / n;
   const comN = cs.filter((c) => c.noites > 0);
   return { n, rec: avg("rec"), custos: avg("custos"), resultado: avg("resultado"),
-    diaria: comN.length ? comN.reduce((s, c) => s + c.rec, 0) / comN.reduce((s, c) => s + c.noites, 0) : null };
+    diaria: comN.length ? comN.reduce((s, c) => s + c.diaria * c.noites, 0) / comN.reduce((s, c) => s + c.noites, 0) : null };
 }
 // variação contra a média; `ruimSeSobe` inverte a cor (custo subindo é ruim)
 function tmpDelta(cur, med, ruimSeSobe) {
@@ -148,6 +159,7 @@ function viewTemporada() {
       <button class="stmt-arrow" data-tmp-month="next" ${i < 0 || i >= ms.length - 1 ? "disabled" : ""} aria-label="Próximo mês">${ic("arrow-right", 15)}</button>
     </div>
     <div class="tmp-acts"><span class="tmp-msg" data-tmp-msg></span>
+      <button class="ghost" data-tmp-import>Importar do Airbnb</button>
       <button class="ghost" data-tmp-share="texto">Copiar resumo</button>
       <button class="ghost" data-tmp-share="imagem">Gerar imagem</button></div>
   </div>${corrente ? `<p class="tmp-hint tmp-parcial">Mês em andamento — os números ainda vão mudar.</p>` : ""}`;
@@ -155,8 +167,9 @@ function viewTemporada() {
   const kpis = `<div class="tmp-kpis">
     ${kpi("Receita de locações", tmpR(c.rec), tmpDeltaHTML(med && tmpDelta(c.rec, med.rec), n))}
     <div class="tmp-kpi"><span class="tmp-kpi-l">Diária média</span><b class="tmp-kpi-v num">${c.diaria != null ? tmpR(c.diaria) : "—"}</b>
-      <label class="tmp-noites"><input class="tmp-in num" data-tmp-noites="${ym}" value="${c.noites || ""}" inputmode="numeric" placeholder="0" aria-label="Noites ocupadas no mês"> noites de ${c.dias}${c.ocup != null ? ` · ocupação <b>${tmpPct(c.ocup)}</b>` : ""}</label>
-      ${c.noites ? (med && med.diaria != null ? tmpDeltaHTML(tmpDelta(c.diaria, med.diaria), n) : "") : `<span class="tmp-dl">informe as noites ocupadas</span>`}</div>
+      ${c.doAirbnb ? `<span class="tmp-noites"><b>${c.noites}</b> noites de ${c.dias} · ocupação <b>${tmpPct(c.ocup)}</b></span><span class="tmp-dl">das reservas do Airbnb · sem a taxa de limpeza</span>`
+        : `<label class="tmp-noites"><input class="tmp-in num" data-tmp-noites="${ym}" value="${c.noites || ""}" inputmode="numeric" placeholder="0" aria-label="Noites ocupadas no mês"> noites de ${c.dias}${c.ocup != null ? ` · ocupação <b>${tmpPct(c.ocup)}</b>` : ""}</label>`}
+      ${c.noites ? (med && med.diaria != null ? tmpDeltaHTML(tmpDelta(c.diaria, med.diaria), n) : "") : `<span class="tmp-dl">informe as noites ou importe o CSV do Airbnb</span>`}</div>
     ${kpi("Custos", tmpR(c.custos), tmpDeltaHTML(med && tmpDelta(c.custos, med.custos, true), n))}
     ${kpi("Resultado", tmpRS(c.resultado), `<span class="tmp-dl">${c.margem != null ? `margem <b>${tmpPct(c.margem)}</b>` : ""}</span>${tmpDeltaHTML(med && tmpDelta(c.resultado, med.resultado), n)}`, c.resultado < 0 ? "neg" : "pos")}
   </div>`;
@@ -167,9 +180,9 @@ function viewTemporada() {
     ${tmpSecao("Não recorrentes", c.cNao, "−", tmpCatRows("nrec", c.naoRec, base, true) || `<p class="tmp-hint">Nada neste mês. Abra uma categoria acima para movê-la para cá.</p>`, c.rec > 0 && c.cNao > 0 ? tmpPct(c.cNao / c.rec) + " da receita" : "")}
     <div class="tmp-total"><span>Resultado do mês${c.margem != null ? ` <i>margem ${tmpPct(c.margem)}</i>` : ""}</span><b class="num ${c.resultado < 0 ? "neg" : "pos"}">${tmpRS(c.resultado)}</b></div>
     ${c.invCats.length ? tmpSecao("Fora do resultado do mês", c.invest, "", tmpCatRows("inv", c.invCats, Math.max(base, c.invest), false), "investimento no imóvel, retiradas") : ""}`;
-  return `<div class="tmp-root">${head}${kpis}
+  return `<div class="tmp-root">${head}${kpis}${tmpAirbnbHTML(c)}
     <div class="card tmp-card"><div class="card-head"><h3>Demonstrativo de ${monthLabel(ym)}</h3><span class="card-sub">toque numa categoria para abrir</span></div>${dre}${c.vazio ? "" : tmpSociosHTML(c)}</div>
-    ${tmpTrendSVG(ym)}</div>`;
+    ${tmpTrendSVG(ym)}${tmpReceberHTML()}</div>`;
 }
 
 /* ---------- compartilhar: texto (WhatsApp) e imagem ---------- */
@@ -177,13 +190,15 @@ function tmpResumoTexto(ym) {
   const d = tmpData(), c = tmpCalc(ym), med = tmpMedia(ym), L = [];
   L.push(`*${d.nome ? d.nome + " — " : ""}${monthLabel(ym)}*`, "");
   L.push(`Receita de locações: ${tmpR(c.rec)}`);
-  if (c.noites) L.push(`${c.noites} noites · ocupação ${tmpPct(c.ocup)} · diária média ${tmpR(c.diaria)}`);
+  if (c.noites) L.push(`${c.doAirbnb ? c.ab.reservas + " reservas · " : ""}${c.noites} noites · ocupação ${tmpPct(c.ocup)} · diária média ${tmpR(c.diaria)}`);
+  if (c.doAirbnb) L.push(`Airbnb: hóspedes pagaram ${tmpR(c.ab.bruto)} · taxa do Airbnb ${tmpR(c.ab.taxa)} · líquido ${tmpR(c.ab.liq)}`);
   const bloco = (tit, tot, cats) => { if (!cats.length) return; L.push("", `${tit}: ${tmpR(tot)}`); cats.forEach((o) => L.push(`• ${o.nome}: ${tmpR(o.total)}`)); };
   bloco("Custos recorrentes", c.cRec, c.recorr); bloco("Não recorrentes", c.cNao, c.naoRec);
   L.push("", `*Resultado: ${tmpRS(c.resultado)}*${c.margem != null ? ` (margem ${tmpPct(c.margem)})` : ""}`);
   const dl = med && tmpDelta(c.resultado, med.resultado);
   if (dl) L.push(`Média dos ${med.n} meses anteriores: ${tmpRS(med.resultado)} (${dl.txt})`);
   if (c.invCats.length) bloco("Fora do resultado (investimento, retiradas)", c.invest, c.invCats);
+  const ar = tmpReceber(); if (ar.n) L.push("", `A receber do Airbnb: ${tmpR(ar.total)} em ${ar.n} ${ar.n === 1 ? "reserva" : "reservas"} já confirmadas`);
   if (d.socios.length) { L.push("", "Divisão:"); d.socios.forEach((s) => L.push(`• ${s.nome || "—"} (${numOr0(s.pct)}%): ${tmpRS(c.resultado * numOr0(s.pct) / 100)}`)); }
   return L.join("\n");
 }
@@ -210,6 +225,7 @@ function tmpCanvas(ym) {
   const dl = med && tmpDelta(c.resultado, med.resultado);
   if (dl) linhas.push({ k: "c", l: `Média dos ${med.n} meses anteriores`, r: `${tmpRS(med.resultado)}  ${dl.txt}` });
   if (c.invCats.length) { linhas.push({ k: "gap" }); bloco("Fora do resultado (investimento, retiradas)", c.invest, "", c.invCats); }
+  const ar = tmpReceber(); if (ar.n) linhas.push({ k: "gap" }, { k: "h", l: `A receber do Airbnb (${ar.n} ${ar.n === 1 ? "reserva" : "reservas"})`, r: tmpR(ar.total) });
   if (d.socios.length) { linhas.push({ k: "gap" }, { k: "h", l: "Divisão do resultado", r: "" }); d.socios.forEach((s) => linhas.push({ k: "c", l: `${s.nome || "—"} (${numOr0(s.pct)}%)`, r: tmpRS(c.resultado * numOr0(s.pct) / 100) })); }
   const alt = { h: 58, c: 46, t: 76, gap: 22 };
   const topo = 330, H = topo + linhas.reduce((s, l) => s + alt[l.k], 0) + 110;
@@ -222,7 +238,7 @@ function tmpCanvas(ym) {
   const kw = (W - 2 * P) / 3;
   kp.forEach((k, i) => { const x = P + kw * i; g.fillStyle = SUB; g.font = `500 26px ${F}`; g.fillText(k[0], x, 214); g.fillStyle = k[2]; g.font = `700 44px ${F}`; g.fillText(k[1], x, 262); });
   g.fillStyle = SUB; g.font = `500 28px ${F}`;
-  g.fillText(c.noites ? `${c.noites} noites  ·  ocupação ${tmpPct(c.ocup)}  ·  diária média ${tmpR(c.diaria)}` : "", P, 306);
+  g.fillText(c.noites ? `${c.doAirbnb ? c.ab.reservas + " reservas  ·  " : ""}${c.noites} noites  ·  ocupação ${tmpPct(c.ocup)}  ·  diária média ${tmpR(c.diaria)}` : "", P, 306);
   let y = topo; g.strokeStyle = HAIR; g.lineWidth = 2; g.beginPath(); g.moveTo(P, y - 4); g.lineTo(W - P, y - 4); g.stroke(); y += 14;
   const par = (l, r, fonte, corL, corR, yy, recuo) => { g.font = fonte; g.textAlign = "left"; g.fillStyle = corL; g.fillText(l, P + (recuo || 0), yy); g.textAlign = "right"; g.fillStyle = corR; g.fillText(r, W - P, yy); g.textAlign = "left"; };
   linhas.forEach((l) => {
@@ -253,6 +269,7 @@ document.addEventListener("click", (e) => {
   if ((el = q("[data-tmp-goto]"))) { tmpUI().ym = el.dataset.tmpGoto; renderViewSoon(); return; }
   if ((el = q("[data-tmp-open]"))) { const o = tmpUI().open, k = el.dataset.tmpOpen; if (o[k]) delete o[k]; else o[k] = true; renderViewSoon(); return; }
   if ((el = q("[data-tmp-move]"))) { const d = tmpData(), n = el.dataset.tmpMove, i = d.naoRec.indexOf(n); if (i >= 0) d.naoRec.splice(i, 1); else d.naoRec.push(n); tmpUI().open = {}; tmpSave(); return; }
+  if (q("[data-tmp-import]")) { tmpImportPick(); return; }
   if ((el = q("[data-tmp-share]"))) { if (el.dataset.tmpShare === "texto") tmpShareTexto(tmpYM()); else tmpShareImagem(tmpYM()); return; }
   if (q("[data-tmp-soc-add]")) { const d = tmpData(); const resto = Math.max(0, 100 - d.socios.reduce((s, x) => s + numOr0(x.pct), 0)); d.socios.push({ nome: "", pct: resto }); tmpSave(); return; }
   if ((el = q("[data-tmp-soc-del]"))) { tmpData().socios.splice(+el.dataset.tmpSocDel, 1); tmpSave(); return; }
@@ -264,3 +281,158 @@ document.addEventListener("change", (e) => {
   if (t.closest("[data-tmp-noites]")) { const d = tmpData(), ym = t.dataset.tmpNoites, n = Math.max(0, Math.round(numOr0(String(t.value).replace(",", ".")))); if (n) d.noites[ym] = n; else delete d.noites[ym]; tmpSave(); return; }
   if (t.closest("[data-tmp-soc]")) { const [i, campo] = t.dataset.tmpSoc.split("|"); const s = tmpData().socios[+i]; if (!s) return; s[campo] = campo === "pct" ? Math.max(0, numOr0(String(t.value).replace(",", "."))) : t.value.trim(); tmpSave(); return; }
 });
+
+/* =================================================================================
+   RESERVAS DO AIRBNB — importadas do CSV de Ganhos (Hoje → Menu → Ganhos → Exportar CSV)
+   O Airbnb não tem API pra anfitrião; o CSV traz, por reserva: datas, noites, o que o hóspede pagou
+   ao anfitrião (bruto), a taxa de serviço e a limpeza. Dois arquivos, mesmo importador:
+     "Pagos"       — tem a coluna "Pago": linhas Payout (o depósito) + Reserva/Ajuste que o compõem
+     "Programados" — reservas confirmadas que ainda vão ser pagas
+   Guardado em prefs.temporada.reservas (por código de confirmação) e .repasses (por código de
+   referência) — reimportar o mesmo arquivo não duplica. Telefone do hóspede NÃO é guardado.
+   ================================================================================= */
+function tmpCsvRows(text) {
+  const rows = []; let row = [], cur = "", q = false; text = String(text || "").replace(/^﻿/, "");
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cur); cur = ""; }
+    else if (ch === "\n") { row.push(cur); rows.push(row); row = []; cur = ""; }
+    else if (ch !== "\r") cur += ch;
+  }
+  if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c !== ""));
+}
+// aceita 2306.37, "118,93" e 1.234,56 — o separador que vem por último é o decimal
+const tmpNum = (s) => {
+  s = String(s == null ? "" : s).trim().replace(/[^\d,.\-]/g, ""); if (!s) return 0;
+  s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  const n = parseFloat(s); return isFinite(n) ? n : 0;
+};
+function tmpAirbnbParse(text) {
+  const rows = tmpCsvRows(text); if (!rows.length) return null;
+  const H = rows[0].map((h) => h.trim().toLowerCase());
+  const col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
+  const ix = { data: col("data", "date"), disp: col("disponível por data", "arriving by date"), tipo: col("tipo", "type"), cod: col("código de confirmação", "confirmation code"),
+    st: col("status da reserva", "booking status"), rs: col("data da reserva", "booking date"), ini: col("data de início", "start date"), fim: col("data de término", "end date"),
+    n: col("noites", "nights"), h: col("hóspede", "guest"), an: col("anúncio", "listing"), ref: col("código de referência", "reference code"), valor: col("valor", "amount"),
+    pago: col("pago", "paid out"), taxa: col("taxa de serviço", "service fee"), limp: col("taxa de limpeza", "cleaning fee") };
+  if (ix.data < 0 || ix.tipo < 0 || ix.cod < 0 || ix.valor < 0 || ix.ini < 0) return null;
+  // o export vem em MM/DD/AAAA; se algum "mês" passar de 12 o arquivo está em DD/MM
+  const body = rows.slice(1), dcols = [ix.data, ix.disp, ix.rs, ix.ini, ix.fim].filter((i) => i >= 0);
+  const dmy = body.some((r) => dcols.some((i) => { const m = (r[i] || "").match(/^(\d{1,2})\//); return m && +m[1] > 12; }));
+  const iso = (v) => { const m = String(v || "").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (!m) return ""; const [a, b] = dmy ? [m[2], m[1]] : [m[1], m[2]]; return `${m[3]}-${a.padStart(2, "0")}-${b.padStart(2, "0")}`; };
+  const g = (r, i) => (i >= 0 ? (r[i] || "").trim() : "");
+  const pagos = ix.pago >= 0, out = { tipo: pagos ? "pagos" : "futuros", reservas: [], ajustes: [], repasses: [], ignoradas: 0 };
+  body.forEach((r) => {
+    const tipo = g(r, ix.tipo).toLowerCase(), cod = g(r, ix.cod), data = iso(g(r, ix.data));
+    if (tipo === "payout") { const v = tmpNum(g(r, ix.pago)); if (data && v) out.repasses.push({ d: data, disp: iso(g(r, ix.disp)) || data, v, ref: g(r, ix.ref) || data + "|" + v }); return; }
+    if (!cod || !data) { out.ignoradas++; return; }
+    const base = { c: cod, st: g(r, ix.st), rs: iso(g(r, ix.rs)), i: iso(g(r, ix.ini)), f: iso(g(r, ix.fim)), n: Math.round(tmpNum(g(r, ix.n))), h: g(r, ix.h), an: g(r, ix.an) };
+    if (tipo === "reserva" || tipo === "reservation") out.reservas.push(Object.assign(base, { liq0: tmpNum(g(r, ix.valor)), taxa0: tmpNum(g(r, ix.taxa)), limp: tmpNum(g(r, ix.limp)), pago: pagos ? data : null, prev: pagos ? null : data }));
+    else out.ajustes.push({ base, d: data, v: tmpNum(g(r, ix.valor)), t: tmpNum(g(r, ix.taxa)) }); // ajuste, resolução, crédito… mexem no valor de uma reserva
+  });
+  return out;
+}
+function tmpAirbnbMerge(p) {
+  const d = tmpData(), by = {}; d.reservas.forEach((r) => { by[r.c] = r; });
+  let novas = 0, atual = 0, rep = 0;
+  if (p.tipo === "futuros") { // o arquivo de programados é a foto de TUDO que falta pagar: o que era pendente e saiu dele não vale mais
+    const tem = new Set(p.reservas.map((r) => r.c));
+    d.reservas = d.reservas.filter((r) => r.pago || tem.has(r.c)); Object.keys(by).forEach((k) => { if (!d.reservas.includes(by[k])) delete by[k]; });
+  }
+  p.reservas.forEach((r) => {
+    const o = by[r.c];
+    if (!o) { r.ajs = []; d.reservas.push(r); by[r.c] = r; novas++; return; }
+    if (o.pago && !r.pago) return; // já está paga: o arquivo de programados não rebaixa
+    Object.assign(o, r, { ajs: o.ajs || [] }); atual++;
+  });
+  p.ajustes.forEach((a) => {
+    let o = by[a.base.c];
+    if (!o) { o = Object.assign(a.base, { liq0: 0, taxa0: 0, limp: 0, pago: a.d, prev: null, ajs: [] }); d.reservas.push(o); by[o.c] = o; novas++; }
+    if (!o.ajs) o.ajs = [];
+    if (!o.ajs.some((x) => x.d === a.d && x.v === a.v)) o.ajs.push({ d: a.d, v: a.v, t: a.t });
+  });
+  const refs = new Set(d.repasses.map((x) => x.ref));
+  p.repasses.forEach((x) => { if (!refs.has(x.ref)) { d.repasses.push(x); refs.add(x.ref); rep++; } });
+  d.reservas.sort((a, b) => (a.i || "").localeCompare(b.i || "")); d.repasses.sort((a, b) => a.d.localeCompare(b.d));
+  return { novas, atual, rep };
+}
+// valores finais de uma reserva: o ajuste soma no líquido e devolve parte da taxa; bruto = líquido + taxa
+function tmpResv(r) {
+  const ajs = r.ajs || [], aj = ajs.reduce((s, x) => s + x.v, 0);
+  const liq = numOr0(r.liq0) + aj, taxa = Math.max(0, numOr0(r.taxa0) - ajs.reduce((s, x) => s + numOr0(x.t), 0));
+  return { liq, taxa, bruto: liq + taxa, limp: numOr0(r.limp), aj, cancel: /cancel/i.test(r.st || ""), pend: !r.pago };
+}
+const tmpDia = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
+// o mês pelas NOITES dormidas (competência): reserva que atravessa a virada entra em cada mês na proporção das noites
+function tmpAirbnbMes(ym) {
+  const d = tmpData(); if (!d.reservas.length) return null;
+  const [y, m] = ym.split("-").map(Number), ini = Date.UTC(y, m - 1, 1) / 864e5, fim = Date.UTC(y, m, 1) / 864e5;
+  const o = { reservas: 0, noites: 0, bruto: 0, taxa: 0, limp: 0, liq: 0, aReceber: 0, lista: [] };
+  d.reservas.forEach((r) => {
+    if (!r.i || !r.f) return;
+    const a = tmpDia(r.i), b = Math.max(tmpDia(r.f), a + 1), nm = Math.max(0, Math.min(b, fim) - Math.max(a, ini)); if (!nm) return;
+    const v = tmpResv(r), parte = nm / (b - a);
+    if (!v.cancel) { o.noites += nm; o.reservas++; } // cancelada pode ter pago multa, mas a noite ficou livre
+    o.bruto += v.bruto * parte; o.taxa += v.taxa * parte; o.limp += v.limp * parte; o.liq += v.liq * parte;
+    if (v.pend) o.aReceber += v.liq * parte;
+    o.lista.push({ r, v, nm, parte });
+  });
+  // caixa: repasses pela data em que o Airbnb diz que o dinheiro fica disponível no banco
+  o.repasses = d.repasses.filter((x) => (x.disp || x.d).slice(0, 7) === ym); o.caixa = o.repasses.reduce((s, x) => s + x.v, 0);
+  return o.lista.length || o.repasses.length ? o : null;
+}
+function tmpReceber() {
+  const l = tmpData().reservas.filter((r) => !r.pago && !/cancel/i.test(r.st || "")).sort((a, b) => (a.prev || a.i || "").localeCompare(b.prev || b.i || ""));
+  return { n: l.length, total: l.reduce((s, r) => s + tmpResv(r).liq, 0), lista: l };
+}
+const tmpDM = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "—");
+function tmpAirbnbHTML(c) {
+  const d = tmpData(), ab = c.ab, ui = tmpUI();
+  if (!d.reservas.length) return `<div class="card tmp-card tmp-ab-vazio"><div><h3>Reservas do Airbnb</h3>
+      <p class="tmp-hint">No site do Airbnb: <b>Hoje → Menu → Ganhos</b>, escolha <b>Pagos</b> (e depois <b>Programados</b>), clique em <b>Exportar CSV</b> e traga os arquivos pra cá. Com eles o relatório calcula noites, ocupação, diária média e a taxa do Airbnb sozinho.</p></div>
+      <button class="cta" data-tmp-import>Importar CSV do Airbnb</button></div>`;
+  if (!ab) return `<div class="card tmp-card"><div class="card-head"><h3>Reservas do Airbnb</h3></div><p class="tmp-hint">Nenhuma reserva nem repasse do Airbnb em ${monthLabel(c.ym)}.</p></div>`;
+  const aberto = !!ui.open["ab|lista"], estMedia = ab.reservas ? ab.noites / ab.reservas : 0;
+  const n = (rot, val, sub) => `<div class="tmp-abn"><span>${rot}</span><b class="num">${val}</b>${sub ? `<i>${sub}</i>` : ""}</div>`;
+  const dif = c.rec - ab.caixa;
+  const lista = !aberto ? "" : `<div class="tmp-ab-lista"><div class="tmp-ab-r tmp-ab-cab"><span>estadia</span><span>hóspede</span><span class="tmp-ab-n">neste mês</span><span>bruto</span><span class="tmp-ab-l">líquido</span></div>${ab.lista.slice().sort((a, b) => a.r.i.localeCompare(b.r.i)).map(({ r, v, nm }) => {
+    const tag = v.cancel ? `<em class="bad">cancelada</em>` : v.pend ? `<em>a receber ${tmpDM(r.prev)}</em>` : v.aj ? `<em class="bad">ajuste ${tmpRS(v.aj)}</em>` : "";
+    return `<div class="tmp-ab-r"><span class="num">${tmpDM(r.i)} → ${tmpDM(r.f)}</span><span class="tmp-ab-h">${_esc(r.h || "—")} ${tag}</span><span class="num tmp-ab-n">${nm < r.n ? `${nm} de ${r.n}` : r.n} ${r.n === 1 ? "noite" : "noites"}</span><span class="num">${tmpR(v.bruto)}</span><span class="num tmp-ab-l">${tmpR(v.liq)}</span></div>`;
+  }).join("")}</div>`;
+  return `<div class="card tmp-card">
+    <div class="card-head"><h3>Reservas do Airbnb em ${monthLabel(c.ym)}</h3><span class="card-sub">pelas noites dormidas no mês</span></div>
+    <div class="tmp-abns">
+      ${n("Reservas", ab.reservas, estMedia ? `estadia média ${estMedia.toFixed(1).replace(".", ",")} noites` : "")}
+      ${n("Hóspedes pagaram", tmpR(ab.bruto), `inclui ${tmpR(ab.limp)} de limpeza`)}
+      ${n("Taxa do Airbnb", "−" + tmpR(ab.taxa), ab.bruto > 0 ? tmpPct(ab.taxa / ab.bruto) + " do bruto" : "")}
+      ${n("Líquido das estadias", tmpR(ab.liq), ab.aReceber > 0.005 ? `${tmpR(ab.aReceber)} ainda a receber` : "tudo já pago")}
+    </div>
+    <div class="tmp-ab-caixa"><span>Repasses do Airbnb com data de crédito em ${monthLabel(c.ym)}: <b class="num">${tmpR(ab.caixa)}</b> em ${ab.repasses.length}</span>
+      <span>${c.rec > 0 ? `Receita lançada no extrato: <b class="num">${tmpR(c.rec)}</b>${Math.abs(dif) > 1 ? ` <em class="bad">diferença de ${tmpRS(dif)}</em>` : ` <em class="ok">bate</em>`}` : `Nenhuma receita lançada no extrato deste mês ainda.`}</span></div>
+    <button class="tmp-move" data-tmp-open="ab|lista">${aberto ? "esconder" : "ver"} as ${ab.lista.length} reservas</button>${lista}</div>`;
+}
+function tmpReceberHTML() {
+  const ar = tmpReceber(); if (!ar.n) return "";
+  return `<div class="card tmp-card"><div class="card-head"><h3>A receber do Airbnb</h3><b class="num tmp-ar-t">${tmpR(ar.total)}</b></div>
+    <p class="tmp-hint">${ar.n} ${ar.n === 1 ? "reserva confirmada" : "reservas confirmadas"} que ainda não foram pagas. O Airbnb costuma repassar no dia seguinte ao check-in.</p>
+    <div class="tmp-ab-lista">${ar.lista.map((r) => { const v = tmpResv(r); return `<div class="tmp-ab-r"><span class="num">${tmpDM(r.i)} → ${tmpDM(r.f)}</span><span class="tmp-ab-h">${_esc(r.h || "—")} <em>repasse ${tmpDM(r.prev)}</em></span><span class="num tmp-ab-n">${r.n} ${r.n === 1 ? "noite" : "noites"}</span><span class="num">${tmpR(v.bruto)}</span><span class="num tmp-ab-l">${tmpR(v.liq)}</span></div>`; }).join("")}</div></div>`;
+}
+// o <input type=file> é criado no <body>, fora da view: dentro dela um redesenho assíncrono o destruiria
+// com o seletor do sistema aberto (mesma regra do reconFilePick)
+function tmpImportPick() {
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".csv,text/csv"; inp.multiple = true; inp.style.display = "none";
+  document.body.appendChild(inp);
+  inp.addEventListener("change", async () => {
+    const files = [...(inp.files || [])]; inp.remove(); if (!files.length) return;
+    let novas = 0, atual = 0, rep = 0, ruins = 0;
+    // "pagos" antes de "programados": assim o que já foi pago não entra como pendente e é rebaixado depois
+    const lidos = []; for (const f of files) { const p = tmpAirbnbParse(await f.text()); if (p) lidos.push(p); else ruins++; }
+    lidos.sort((a, b) => (a.tipo === "pagos" ? 0 : 1) - (b.tipo === "pagos" ? 0 : 1)).forEach((p) => { const r = tmpAirbnbMerge(p); novas += r.novas; atual += r.atual; rep += r.rep; });
+    scheduleSave(); renderView();
+    tmpMsg(lidos.length ? `${novas} reservas novas, ${atual} atualizadas, ${rep} repasses${ruins ? ` · ${ruins} arquivo não reconhecido` : ""}` : "Não reconheci o arquivo como CSV de ganhos do Airbnb");
+  });
+  inp.click();
+}
