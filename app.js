@@ -310,6 +310,7 @@ const PAGE = {
   dashboard: ["Visão geral", "Como está seu dinheiro em Julho de 2026"],
   patrimonial: ["Visão patrimonial", "Cockpit · consolidado em BRL"],
   imoveis: ["Imóveis", "Aluguéis, inquilinos, contratos e rentabilidade"],
+  temporada: ["Relatório", "Resultado do imóvel de temporada, mês a mês"],
   contas: ["Contas", "Saldos e alocações de patrimônio"],
   transacoes: ["Transações", "Receitas, despesas, transferências e reembolsos"],
   conciliacao: ["Conciliação", "Importe o extrato e confirme as sugestões"],
@@ -2603,6 +2604,11 @@ function viewConfig() {
       <label class="imv-switch"><input type="checkbox" data-imv-enable ${imvEnabled() ? "checked" : ""}><span class="imv-switch-tr"></span><span>${imvEnabled() ? "Módulo ativado" : "Ativar módulo de imóveis"}</span></label>
     </div>
     <div class="card cfg-card">
+      <div class="cfg-head"><span class="cfg-ic" style="font-size:16px">🧾</span><h3>Relatório de temporada</h3></div>
+      <p class="cfg-p">Para conta dedicada a um imóvel de aluguel por temporada (Airbnb): receita, diária média, custos recorrentes e não recorrentes e resultado do mês, pronto para compartilhar. Ao ativar, aparece a aba <b>Relatório</b>.</p>
+      <label class="imv-switch"><input type="checkbox" data-tmp-enable ${tmpEnabled() ? "checked" : ""}><span class="imv-switch-tr"></span><span>${tmpEnabled() ? "Relatório ativado" : "Ativar relatório de temporada"}</span></label>
+    </div>
+    <div class="card cfg-card">
       <div class="cfg-head"><span class="cfg-ic">${ic("sparkles", 17)}</span><h3>Apresentação</h3></div>
       <p class="cfg-p">Refaça o tour guiado pelas principais telas do Meu Caixa quando quiser.</p>
       <button class="ghost" data-tour-start>${ic("play-circle", 15)} Rever apresentação</button>
@@ -2672,7 +2678,7 @@ function commitImport() {
   renderView(); renderModal(); renderPop();
 }
 
-const VIEWS = { dashboard: viewDashboard, patrimonial: viewPatrimonial, imoveis: viewImoveis, contas: viewContas, transacoes: viewTransacoes, conciliacao: viewConciliacao, categorias: viewCategorias, historico: viewHistorico, config: viewConfig, admin: viewAdmin };
+const VIEWS = { dashboard: viewDashboard, patrimonial: viewPatrimonial, imoveis: viewImoveis, temporada: viewTemporada, contas: viewContas, transacoes: viewTransacoes, conciliacao: viewConciliacao, categorias: viewCategorias, historico: viewHistorico, config: viewConfig, admin: viewAdmin };
 
 /* ---------- drill-down do gráfico Receitas × Despesas ---------- */
 function renderDrill() {
@@ -2904,6 +2910,9 @@ function renderViewInner() {
   const niEl = document.getElementById("nav-imoveis"); if (niEl) niEl.style.display = imvEnabled() ? "" : "none";
   if (imvEnabled()) { let ch = imvEnsureCategories(); ch = imvLinkOrphanAccounts() || ch; if (ch) scheduleSave(); }
   if (state.tab === "imoveis" && !imvEnabled()) state.tab = "dashboard";
+  // relatório de temporada (Airbnb): mesma regra — aba só existe pra conta com a chave ligada
+  const ntEl = document.getElementById("nav-temporada"); if (ntEl) ntEl.style.display = tmpEnabled() ? "" : "none";
+  if (state.tab === "temporada" && !tmpEnabled()) state.tab = "dashboard";
   document.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === state.tab));
   const meta = PAGE[state.tab];
   if (elTitle) elTitle.textContent = meta[0];
