@@ -166,7 +166,7 @@ function viewTemporada() {
     ${tmpSecao("Custos recorrentes", c.cRec, "−", tmpCatRows("crec", c.recorr, base, true) || `<p class="tmp-hint">Nada neste mês.</p>`, c.rec > 0 ? tmpPct(c.cRec / c.rec) + " da receita" : "")}
     ${tmpSecao("Não recorrentes", c.cNao, "−", tmpCatRows("nrec", c.naoRec, base, true) || `<p class="tmp-hint">Nada neste mês. Abra uma categoria acima para movê-la para cá.</p>`, c.rec > 0 && c.cNao > 0 ? tmpPct(c.cNao / c.rec) + " da receita" : "")}
     <div class="tmp-total"><span>Resultado do mês${c.margem != null ? ` <i>margem ${tmpPct(c.margem)}</i>` : ""}</span><b class="num ${c.resultado < 0 ? "neg" : "pos"}">${tmpRS(c.resultado)}</b></div>
-    ${c.invCats.length ? tmpSecao("Investido no imóvel", c.invest, "", tmpCatRows("inv", c.invCats, Math.max(base, c.invest), false), "fora do resultado") : ""}`;
+    ${c.invCats.length ? tmpSecao("Fora do resultado do mês", c.invest, "", tmpCatRows("inv", c.invCats, Math.max(base, c.invest), false), "investimento no imóvel, retiradas") : ""}`;
   return `<div class="tmp-root">${head}${kpis}
     <div class="card tmp-card"><div class="card-head"><h3>Demonstrativo de ${monthLabel(ym)}</h3><span class="card-sub">toque numa categoria para abrir</span></div>${dre}${c.vazio ? "" : tmpSociosHTML(c)}</div>
     ${tmpTrendSVG(ym)}</div>`;
@@ -183,7 +183,7 @@ function tmpResumoTexto(ym) {
   L.push("", `*Resultado: ${tmpRS(c.resultado)}*${c.margem != null ? ` (margem ${tmpPct(c.margem)})` : ""}`);
   const dl = med && tmpDelta(c.resultado, med.resultado);
   if (dl) L.push(`Média dos ${med.n} meses anteriores: ${tmpRS(med.resultado)} (${dl.txt})`);
-  if (c.invCats.length) bloco("Investido no imóvel (fora do resultado)", c.invest, c.invCats);
+  if (c.invCats.length) bloco("Fora do resultado (investimento, retiradas)", c.invest, c.invCats);
   if (d.socios.length) { L.push("", "Divisão:"); d.socios.forEach((s) => L.push(`• ${s.nome || "—"} (${numOr0(s.pct)}%): ${tmpRS(c.resultado * numOr0(s.pct) / 100)}`)); }
   return L.join("\n");
 }
@@ -209,7 +209,7 @@ function tmpCanvas(ym) {
   linhas.push({ k: "t", l: "Resultado do mês" + (c.margem != null ? `  ·  margem ${tmpPct(c.margem)}` : ""), r: tmpRS(c.resultado), cor: c.resultado < 0 ? NEG : POS });
   const dl = med && tmpDelta(c.resultado, med.resultado);
   if (dl) linhas.push({ k: "c", l: `Média dos ${med.n} meses anteriores`, r: `${tmpRS(med.resultado)}  ${dl.txt}` });
-  if (c.invCats.length) { linhas.push({ k: "gap" }); bloco("Investido no imóvel (fora do resultado)", c.invest, "", c.invCats); }
+  if (c.invCats.length) { linhas.push({ k: "gap" }); bloco("Fora do resultado (investimento, retiradas)", c.invest, "", c.invCats); }
   if (d.socios.length) { linhas.push({ k: "gap" }, { k: "h", l: "Divisão do resultado", r: "" }); d.socios.forEach((s) => linhas.push({ k: "c", l: `${s.nome || "—"} (${numOr0(s.pct)}%)`, r: tmpRS(c.resultado * numOr0(s.pct) / 100) })); }
   const alt = { h: 58, c: 46, t: 76, gap: 22 };
   const topo = 330, H = topo + linhas.reduce((s, l) => s + alt[l.k], 0) + 110;
