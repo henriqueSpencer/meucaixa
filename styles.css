@@ -1738,3 +1738,15 @@ html,body{margin:0;padding:0;background:#F1EEE4}
   .tmp-h-r{grid-template-columns:minmax(0,1fr) 44px 44px 92px;min-width:0;gap:8px;font-size:12.5px}
   .tmp-h-r .c-canal,.tmp-h-r .c-noi,.tmp-h-r .c-bru,.tmp-h-r .c-tax,.tmp-h-r .c-st{display:none} .tmp-h-r>span:nth-child(n+2){text-align:right}
 }
+/* categoria (resumo) → subcategoria (detalhe) + barra "para onde foi a receita" */
+.tmp-dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:8px;vertical-align:1px}
+.tmp-c-h{font-size:14px;padding-top:8px}
+.tmp-s{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:4px 2px 2px 18px;color:var(--ink)} .tmp-s i{font-style:normal;font-size:11.5px;color:var(--subtle);margin-left:4px} .tmp-s b{font-weight:500;white-space:nowrap}
+.tmp-i{padding-left:34px}
+.tmp-onde{padding:16px 20px 4px}
+.tmp-onde-t{font-size:12.5px;font-weight:600;color:var(--sub);margin-bottom:8px}
+.tmp-onde-b{display:flex;height:22px;border-radius:7px;overflow:hidden;background:var(--card-2);gap:2px} .tmp-onde-b i{display:block;height:100%;min-width:3px}
+.tmp-onde-l{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;font-size:12.5px;color:var(--sub)}
+.tmp-onde-l span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap} .tmp-onde-l i{width:9px;height:9px;border-radius:3px;flex:none}
+.tmp-onde-l b{color:var(--ink);font-weight:600} .tmp-onde-l u{text-decoration:none;color:var(--subtle)} .tmp-onde-l .res b{color:var(--pos)}
+@media (max-width:760px){ .tmp-onde{padding:14px 14px 2px} .tmp-onde-l{flex-direction:column;gap:5px} .tmp-i{padding-left:22px} .tmp-s{padding-left:14px} }

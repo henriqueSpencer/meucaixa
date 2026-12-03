@@ -88,7 +88,7 @@ function tmpNoitesMes(ym) {
    DESPESAS = lançamentos de despesa do extrato, por categoria (reembolso abate).
    Sem CSV do Airbnb importado, a receita vem toda do extrato, por categoria. */
 function tmpCalc(ym) {
-  const d = tmpData(), fora = catsFora(), nr = new Set(d.naoRec), cas = tmpCasamento();
+  const d = tmpData(), fora = catsFora(), cas = tmpCasamento();
   const R = {}, D = {}, FS = {}, FE = {};
   const add = (map, t, v) => {
     const c = t.cat || "Sem categoria";
@@ -102,7 +102,9 @@ function tmpCalc(ym) {
     if (t.tipo === "receita") { txNoMes++; if (foraDoMes(fora, t)) add(FE, t, v); else if (!cas.txIds.has(t.id)) add(R, t, v); }
     else if (t.tipo === "despesa" || t.tipo === "reembolso") { txNoMes++; add(foraDoMes(fora, t) ? FS : D, t, t.tipo === "reembolso" ? -v : v); } // reembolso abate
   });
-  const lista = (map) => Object.values(map).filter((o) => Math.abs(o.total) > 0.005).sort((a, b) => b.total - a.total);
+  // na ordem da árvore de categorias (não por valor): a folha fica com o MESMO desenho todo mês, e é isso que deixa comparar
+  const lista = (map, tipo) => { const ord = (catTree[tipo] || []).map((x) => x.nome), ix = (n) => { const i = ord.indexOf(n); return i < 0 ? 999 : i; };
+    return Object.values(map).filter((o) => Math.abs(o.total) > 0.005).sort((a, b) => ix(a.nome) - ix(b.nome) || b.total - a.total); };
   const soma = (l) => l.reduce((s, o) => s + o.total, 0);
   // hospedagens: uma linha por linha do CSV paga neste mês (reserva ou ajuste) + as confirmadas com repasse previsto nele
   const est = [], repDe = {}; d.repasses.forEach((x) => { (repDe[x.d] = repDe[x.d] || []).push(x); });
@@ -116,19 +118,18 @@ function tmpCalc(ym) {
   est.sort((a, b) => (a.r.i || "").localeCompare(b.r.i || "") || a.d.localeCompare(b.d));
   const pagas = est.filter((e) => e.k !== "pend"), pend = est.filter((e) => e.k === "pend");
   const sum = (l, k) => l.reduce((s, e) => s + e[k], 0);
-  const recCats = lista(R), desp = lista(D);
-  const recorr = desp.filter((o) => !nr.has(o.nome)), naoRec = desp.filter((o) => nr.has(o.nome));
+  const recCats = lista(R, "receita"), desp = lista(D, "despesa");
   const recAb = sum(pagas, "liq"), outras = soma(recCats), rec = recAb + outras;
-  const cRec = soma(recorr), cNao = soma(naoRec), custos = cRec + cNao;
+  const custos = soma(desp);
   const [y, m] = ym.split("-").map(Number), dias = new Date(y, m, 0).getDate();
   const nAb = d.reservas.length ? tmpNoitesMes(ym) : 0, doAirbnb = nAb > 0;
   const noites = doAirbnb ? nAb : Math.max(0, numOr0(d.noites[ym]));
   const comN = est.filter((e) => e.n > 0), nEst = sum(comN, "n"); // diária = o que o hóspede pagou por noite, sem a limpeza
-  const foraSai = lista(FS), foraEntra = lista(FE);
+  const foraSai = lista(FS, "despesa"), foraEntra = lista(FE, "receita");
   return {
     ym, est, pagas, pend, recAb, brutoAb: sum(pagas, "bruto"), taxaAb: sum(pagas, "taxa"), aReceber: sum(pend, "liq"),
     semExtrato: pagas.filter((e) => !e.ext).length, txNoMes,
-    recCats, outras, rec, recorr, naoRec, cRec, cNao, custos, resultado: rec - custos,
+    recCats, outras, rec, desp, custos, resultado: rec - custos,
     margem: rec > 0 ? (rec - custos) / rec : null,
     foraSai, foraEntra, invest: soma(foraSai), aportes: soma(foraEntra),
     dias, noites, doAirbnb, ocup: noites ? Math.min(1, noites / dias) : null,
@@ -175,18 +176,36 @@ function tmpEstadiasHTML(c) {
     </div>
     ${c.semExtrato ? `<p class="tmp-hint">${c.txNoMes ? `${c.semExtrato} ${c.semExtrato === 1 ? "linha ainda não foi localizada" : "linhas ainda não foram localizadas"} no extrato do banco (mesmo valor, data próxima).` : "O extrato do banco deste mês ainda não foi importado — os valores acima vêm do CSV do Airbnb."}</p>` : ""}</div>`;
 }
-// lista de categorias com os lançamentos à vista (até 8 por categoria; acima disso resume por subcategoria e abre no clique)
-function tmpItensHTML(grupo, cats, sinal, podeMover) {
+// cor de cada categoria de despesa: pela POSIÇÃO na árvore, então a mesma categoria tem a mesma cor em todo mês e em toda peça
+const TMP_COR = ["#C2703D", "#5B7C99", "#8A5A83", "#B8963E", "#6F8F6A", "#8C8C7A"];
+function tmpCor(nome) { const i = (catTree.despesa || []).filter((x) => x.contaNoMes !== false).findIndex((x) => x.nome === nome); return TMP_COR[(i < 0 ? TMP_COR.length - 1 : i) % TMP_COR.length]; }
+// categoria = a visão resumida (uma linha, um total); subcategoria = o detalhe; lançamentos embaixo da sub.
+// Categoria com mais de 8 lançamentos mostra só as subs e abre no clique.
+function tmpItensHTML(grupo, cats, sinal, comCor) {
   const ui = tmpUI();
   return cats.map((o) => {
-    const key = grupo + "|" + o.nome, aberto = !!ui.open[key], muitos = o.tx.length > 8;
-    const txs = o.tx.slice().sort((a, b) => (a.iso || "").localeCompare(b.iso || ""));
-    let corpo;
-    if (!muitos || aberto) corpo = txs.map((t) => { const v = (t.tipo === "reembolso" ? -1 : 1) * Math.abs(numOr0(t.valor)) * sinal; return `<div class="tmp-i" data-tx-open="${attr(t.id)}"><span class="num tmp-i-d">${tmpDM(t.iso)}</span><span class="tmp-i-n">${_esc(t.desc || "")}${t.sub ? ` <i>· ${_esc(t.sub)}</i>` : ""}${t.tipo === "reembolso" ? ` <em class="ok">reembolso</em>` : ""}</span><span class="num">${tmpV2(v)}</span></div>`; }).join("");
-    else corpo = Object.keys(o.subs).sort((a, b) => o.subs[b] - o.subs[a]).map((s) => { const n = o.tx.filter((t) => (t.sub || "") === s).length; return `<div class="tmp-i res"><span class="num tmp-i-d">${n}×</span><span class="tmp-i-n">${_esc(s || "sem subcategoria")}</span><span class="num">${tmpV2(o.subs[s] * sinal)}</span></div>`; }).join("");
-    return `<div class="tmp-c"><div class="tmp-c-h"><span>${_esc(o.nome)}</span><b class="num">${tmpV2(o.total * sinal)}</b></div>${corpo}
-      <div class="tmp-c-acts">${muitos ? `<button class="tmp-move" data-tmp-open="${attr(key)}">${aberto ? "resumir" : `ver os ${o.tx.length} lançamentos`}</button>` : ""}${podeMover ? `<button class="tmp-move sub" data-tmp-move="${attr(o.nome)}">mover para ${grupo === "nrec" ? "recorrentes" : "não recorrentes"}</button>` : ""}</div></div>`;
+    const key = grupo + "|" + o.nome, aberto = !!ui.open[key], muitos = o.tx.length > 8, mostra = !muitos || aberto;
+    const arv = ((catTree[grupo === "rec" || grupo === "fe" ? "receita" : "despesa"] || []).find((x) => x.nome === o.nome) || {}).subs || [];
+    const ix = (n) => { const i = arv.indexOf(n); return i < 0 ? 999 : i; };
+    const subs = Object.keys(o.subs).sort((a, b) => ix(a) - ix(b));
+    const corpo = subs.map((s) => {
+      const txs = o.tx.filter((t) => (t.sub || "") === s).sort((a, b) => (a.iso || "").localeCompare(b.iso || ""));
+      const itens = !mostra ? "" : txs.map((t) => { const v = (t.tipo === "reembolso" ? -1 : 1) * Math.abs(numOr0(t.valor)) * sinal; return `<div class="tmp-i" data-tx-open="${attr(t.id)}"><span class="num tmp-i-d">${tmpDM(t.iso)}</span><span class="tmp-i-n">${_esc(t.desc || "")}${t.tipo === "reembolso" ? ` <em class="ok">reembolso</em>` : ""}</span><span class="num">${tmpV2(v)}</span></div>`; }).join("");
+      return `<div class="tmp-s"><span>${_esc(s || "Sem subcategoria")}${txs.length > 1 ? ` <i>${txs.length}×</i>` : ""}</span><b class="num">${tmpV2(o.subs[s] * sinal)}</b></div>${itens}`;
+    }).join("");
+    return `<div class="tmp-c"><div class="tmp-c-h"><span>${comCor ? `<i class="tmp-dot" style="background:${tmpCor(o.nome)}"></i>` : ""}${_esc(o.nome)}</span><b class="num">${tmpV2(o.total * sinal)}</b></div>${corpo}
+      ${muitos ? `<div class="tmp-c-acts"><button class="tmp-move" data-tmp-open="${attr(key)}">${aberto ? "esconder os lançamentos" : `ver os ${o.tx.length} lançamentos`}</button></div>` : ""}</div>`;
   }).join("");
+}
+// "para onde foi a receita": uma barra só, cada categoria de despesa um trecho e o que sobrou em verde
+function tmpBarraHTML(c) {
+  if (!(c.rec > 0) && !(c.custos > 0)) return "";
+  const base = Math.max(c.rec, c.custos), seg = c.desp.filter((o) => o.total > 0).map((o) => ({ n: o.nome, v: o.total, cor: tmpCor(o.nome) }));
+  if (c.resultado > 0) seg.push({ n: "Resultado", v: c.resultado, cor: "var(--pos)", res: true });
+  const pc = (v) => (c.rec > 0 ? tmpPct(v / c.rec) : "");
+  return `<div class="tmp-onde"><div class="tmp-onde-t">Para onde foi a receita${c.resultado < 0 ? ` <em class="bad">as despesas passaram da receita em ${tmpR(-c.resultado)}</em>` : ""}</div>
+    <div class="tmp-onde-b" role="img" aria-label="Divisão da receita entre despesas e resultado">${seg.map((x) => `<i style="width:${(x.v / base * 100).toFixed(2)}%;background:${x.cor}" title="${attr(x.n)}: ${tmpR(x.v)}"></i>`).join("")}</div>
+    <div class="tmp-onde-l">${seg.map((x) => `<span${x.res ? ` class="res"` : ""}><i style="background:${x.cor}"></i>${_esc(x.n)} <b class="num">${tmpR(x.v)}</b>${pc(x.v) ? ` <u>${pc(x.v)}</u>` : ""}</span>`).join("")}</div></div>`;
 }
 function tmpSheetSec(titulo, total, corpo, nota) {
   return `<div class="tmp-sheet-sec"><h4>${titulo}${nota ? ` <i>${nota}</i>` : ""}<b class="num">${tmpV2(total)}</b></h4>${corpo}</div>`;
@@ -253,8 +272,7 @@ function viewTemporada() {
   const corpo = c.vazio ? `<p class="tmp-hint">Nada em ${monthLabel(ym)}: nenhuma hospedagem paga e nenhum lançamento no extrato.</p>` : `
     ${tmpEstadiasHTML(c)}
     ${c.recCats.length ? tmpSheetSec(c.est.length ? "Outras receitas" : "Receitas", c.outras, tmpItensHTML("rec", c.recCats, 1, false)) : ""}
-    ${tmpSheetSec("Despesas e manutenções", -c.cRec, tmpItensHTML("crec", c.recorr, -1, true) || `<p class="tmp-hint">Nenhuma despesa lançada neste mês.</p>`, "recorrentes")}
-    ${c.naoRec.length ? tmpSheetSec("Despesas não recorrentes", -c.cNao, tmpItensHTML("nrec", c.naoRec, -1, true)) : ""}
+    ${tmpSheetSec("Despesas e manutenções", -c.custos, tmpItensHTML("desp", c.desp, -1, true) || `<p class="tmp-hint">Nenhuma despesa lançada neste mês.</p>`)}
     <div class="tmp-fecha">
       <div><span>Receita líquida</span><b class="num">${tmpV2(c.rec)}</b></div>
       <div><span>Despesas</span><b class="num">${tmpV2(-c.custos)}</b></div>
@@ -263,7 +281,7 @@ function viewTemporada() {
     ${c.foraSai.length || c.foraEntra.length ? `<div class="tmp-sheet-sec"><h4>Fora do resultado do mês <i>aportes, investimento no imóvel, retiradas</i></h4>${tmpItensHTML("fe", c.foraEntra, 1, false)}${tmpItensHTML("fs", c.foraSai, -1, false)}</div>` : ""}
     ${tmpSociosHTML(c)}`;
   return `<div class="tmp-root">${head}${kpis}
-    <div class="card tmp-card tmp-sheet"><div class="tmp-sheet-top"><div><b>${_esc(d.nome || "Prestação de contas")}</b><span>${monthLabel(ym)}</span></div></div>${semAb}${corpo}</div>
+    <div class="card tmp-card tmp-sheet"><div class="tmp-sheet-top"><div><b>${_esc(d.nome || "Prestação de contas")}</b><span>${monthLabel(ym)}</span></div></div>${semAb}${c.vazio ? "" : tmpBarraHTML(c)}${corpo}</div>
     ${tmpTrendSVG(ym)}${tmpReceberHTML()}</div>`;
 }
 
@@ -276,9 +294,10 @@ function tmpResumoTexto(ym) {
     c.est.forEach((e) => L.push(`• ${tmpDM(e.r.i)} → ${tmpDM(e.r.f)}${e.n ? ` · ${e.n} ${e.n === 1 ? "noite" : "noites"}` : ""}: ${tmpRS(e.liq)}${e.k === "ajuste" ? " (ajuste)" : e.cancel ? " (cancelada)" : e.k === "pend" ? " (a receber)" : ""}`));
   }
   if (c.noites) L.push(`${c.noites} de ${c.dias} noites ocupadas (${tmpPct(c.ocup)})${c.diaria != null ? ` · diária média ${tmpR(c.diaria)}` : ""}`);
-  const bloco = (tit, tot, cats) => { if (!cats.length) return; L.push("", `*${tit}: ${tmpR(tot)}*`); cats.forEach((o) => L.push(`• ${o.nome}: ${tmpR(o.total)}`)); };
+  const subsDe = (o) => { const ks = Object.keys(o.subs).filter((k) => k && Math.abs(o.subs[k]) > 0.005); return ks.length > 1 || (ks.length === 1 && ks[0] !== o.nome) ? ` (${ks.map((k) => `${k} ${tmpR(o.subs[k])}`).join(" · ")})` : ""; };
+  const bloco = (tit, tot, cats) => { if (!cats.length) return; L.push("", `*${tit}: ${tmpR(tot)}*`); cats.forEach((o) => L.push(`• ${o.nome}: ${tmpR(o.total)}${subsDe(o)}`)); };
   bloco(c.est.length ? "Outras receitas" : "Receitas", c.outras, c.recCats);
-  bloco("Despesas e manutenções", c.cRec, c.recorr); bloco("Despesas não recorrentes", c.cNao, c.naoRec);
+  bloco("Despesas e manutenções", c.custos, c.desp);
   L.push("", `*Resultado: ${tmpRS(c.resultado)}*${c.margem != null ? ` (margem ${tmpPct(c.margem)})` : ""}`);
   const dl = med && tmpDelta(c.resultado, med.resultado);
   if (dl) L.push(`Média dos ${med.n} meses anteriores: ${tmpRS(med.resultado)} (${dl.txt})`);
@@ -302,22 +321,23 @@ function tmpCanvas(ym) {
   const W = 1080, P = 64, F = "Inter, system-ui, -apple-system, sans-serif";
   const INK = "#1B1D17", SUB = "#6C6E62", POS = "#2E9E6B", NEG = "#C24A38", HAIR = "#E0DBCB";
   const linhas = []; // {k:"h"|"c"|"t"|"gap", l, r, cor}
-  const bloco = (tit, tot, sinal, cats) => { if (!cats.length) return; linhas.push({ k: "h", l: tit, r: sinal + tmpR(tot) }); cats.forEach((o) => linhas.push({ k: "c", l: o.nome, r: tmpR(o.total) })); linhas.push({ k: "gap" }); };
+  const bloco = (tit, tot, sinal, cats, comSubs) => { if (!cats.length) return; linhas.push({ k: "h", l: tit, r: sinal + tmpR(tot) });
+    cats.forEach((o) => { linhas.push({ k: "c", l: o.nome, r: tmpR(o.total), forte: comSubs }); if (comSubs) Object.keys(o.subs).filter((k) => k && Math.abs(o.subs[k]) > 0.005).forEach((k) => linhas.push({ k: "s", l: k, r: tmpR(o.subs[k]) })); });
+    linhas.push({ k: "gap" }); };
   if (c.est.length) {
     linhas.push({ k: "h", l: "Hospedagens", r: tmpR(c.recAb) });
     c.est.forEach((e) => linhas.push({ k: "c", l: `${tmpDM(e.r.i)} → ${tmpDM(e.r.f)}  ·  ${(e.r.h || "").split(" ")[0]}${e.n ? `  ·  ${e.n} ${e.n === 1 ? "noite" : "noites"}` : ""}${e.k === "ajuste" ? "  (ajuste)" : e.cancel ? "  (cancelada)" : e.k === "pend" ? "  (a receber)" : ""}`, r: tmpRS(e.liq) }));
     linhas.push({ k: "gap" });
   }
   bloco(c.est.length ? "Outras receitas" : "Receitas", c.outras, "", c.recCats);
-  bloco("Despesas e manutenções", c.cRec, "−", c.recorr);
-  bloco("Despesas não recorrentes", c.cNao, "−", c.naoRec);
+  bloco("Despesas e manutenções", c.custos, "−", c.desp, true);
   linhas.push({ k: "t", l: "Resultado do mês" + (c.margem != null ? `  ·  margem ${tmpPct(c.margem)}` : ""), r: tmpRS(c.resultado), cor: c.resultado < 0 ? NEG : POS });
   const dl = med && tmpDelta(c.resultado, med.resultado);
   if (dl) linhas.push({ k: "c", l: `Média dos ${med.n} meses anteriores`, r: `${tmpRS(med.resultado)}  ${dl.txt}` });
   if (c.foraSai.length) { linhas.push({ k: "gap" }); bloco("Fora do resultado (investimento, retiradas)", c.invest, "", c.foraSai); }
   const ar = tmpReceber(); if (ar.n) linhas.push({ k: "gap" }, { k: "h", l: `A receber do Airbnb (${ar.n} ${ar.n === 1 ? "reserva" : "reservas"})`, r: tmpR(ar.total) });
   if (d.socios.length) { linhas.push({ k: "gap" }, { k: "h", l: "Divisão do resultado", r: "" }); d.socios.forEach((s) => linhas.push({ k: "c", l: `${s.nome || "—"} (${numOr0(s.pct)}%)`, r: tmpRS(c.resultado * numOr0(s.pct) / 100) })); }
-  const alt = { h: 58, c: 46, t: 76, gap: 22 };
+  const alt = { h: 58, c: 46, s: 38, t: 76, gap: 22 };
   const topo = 330, H = topo + linhas.reduce((s, l) => s + alt[l.k], 0) + 110;
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const g = cv.getContext("2d");
   g.fillStyle = "#FAF8F1"; g.fillRect(0, 0, W, H);
@@ -332,7 +352,8 @@ function tmpCanvas(ym) {
   const par = (l, r, fonte, corL, corR, yy, recuo) => { g.font = fonte; g.textAlign = "left"; g.fillStyle = corL; g.fillText(l, P + (recuo || 0), yy); g.textAlign = "right"; g.fillStyle = corR; g.fillText(r, W - P, yy); g.textAlign = "left"; };
   linhas.forEach((l) => {
     if (l.k === "h") par(l.l, l.r, `700 32px ${F}`, INK, INK, y + 40);
-    else if (l.k === "c") par(l.l, l.r, `400 29px ${F}`, SUB, INK, y + 32, 26);
+    else if (l.k === "c") par(l.l, l.r, `${l.forte ? 600 : 400} 29px ${F}`, l.forte ? INK : SUB, INK, y + 32, 26);
+    else if (l.k === "s") par(l.l, l.r, `400 25px ${F}`, SUB, SUB, y + 27, 54);
     else if (l.k === "t") { g.beginPath(); g.moveTo(P, y + 8); g.lineTo(W - P, y + 8); g.stroke(); par(l.l, l.r, `700 36px ${F}`, INK, l.cor, y + 58); }
     y += alt[l.k];
   });
