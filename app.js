@@ -3646,8 +3646,30 @@ function catCreate(tipo, parent, nomeCru) {
     arr.push({ nome, subs: [], total: 0 });
   }
   mclog("categoria criada", { tipo, parent: parent || "", nome });
-  scheduleSave();
+  // Grava JÁ (sem esperar os 400ms) e anota como "recém-criada": se um sync terminar antes desta gravação,
+  // o app é obrigado a adotar o estado que veio do servidor — e a categoria nova, que só existia em memória,
+  // sumia da árvore (bug real, 03/12/2026: sub criada num card da conciliação não aparecia nos outros).
+  _catsNovas.push({ tipo: tipo === "receita" ? "receita" : "despesa", parent: parent || "", nome, t: Date.now() });
+  saveState();
   return nome;
+}
+// categorias/subs criadas há pouco e ainda não vistas num estado vindo do armazenamento. `catsNovasRepor()`
+// roda depois de todo `applyModel` disparado por sync/outra aba: o que já está na árvore sai da lista; o que
+// sumiu é recolocado e regravado. Expira em 30s (um ciclo de sync leva segundos) — depois disso, ausência é exclusão de verdade.
+const _catsNovas = [];
+function catsNovasRepor() {
+  const agora = Date.now(); let repos = 0;
+  for (let i = _catsNovas.length - 1; i >= 0; i--) {
+    const c = _catsNovas[i], arr = catTree[c.tipo] || [];
+    if (agora - c.t > 30000) { _catsNovas.splice(i, 1); continue; }
+    if (c.parent) {
+      const node = arr.find((x) => x.nome === c.parent); if (!node) continue;
+      if (node.subs.includes(c.nome)) _catsNovas.splice(i, 1); else { node.subs.push(c.nome); repos++; }
+    } else if (arr.some((x) => x.nome === c.nome)) _catsNovas.splice(i, 1);
+    else { arr.push({ nome: c.nome, subs: [], total: 0 }); repos++; }
+  }
+  if (repos) { mclog("categoria recém-criada recolocada após sync", { n: repos }); scheduleSave(); }
+  return repos;
 }
 function inlIs(where, level) { return !!state.inl && state.inl.where === where && (!level || state.inl.level === level); }
 function inlNewHTML(where, level, parent) {
@@ -5137,7 +5159,7 @@ async function init() {
       // o snapshot novo é IGUAL ao que já está na tela (a outra aba só regravou o mesmo estado) → nada a
       // aplicar nem redesenhar. Redesenhar à toa apaga hover/tooltip, fecha <select> aberto e destrói inputs.
       try { if (JSON.stringify(m) === JSON.stringify(currentModel())) return; } catch (e) {}
-      applyModel(m); refreshDataLabels(); if (!busy) renderView();
+      applyModel(m); catsNovasRepor(); refreshDataLabels(); if (!busy) renderView();
     }).catch(() => {});
   });
   Store.onAuth((authed) => { if (authed) boot(); else showLogin(); });
