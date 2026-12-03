@@ -4498,6 +4498,7 @@ function buildRecon(parsed, account) {
   const origemPad = (accounts.find((a) => !a.arquivada && a.grupo === "fin" && a.tipo !== "cartao" && a.nome !== account) || {}).nome || account;
   const used = new Set(); // cada lançamento existente só casa com UM item do extrato
   const learn = learnBuild(); // índice do histórico: a sugestão olha o que VOCÊ já classificou antes
+  const repUsados = new Set(); // conta de temporada: cada repasse do Airbnb só casa com UM crédito do extrato
   return parsed.slice(0, 300).map((p, idx) => {
     // pagamento de fatura do cartão → transferência (não é receita/despesa do orçamento)
     if (acc && acc.tipo === "cartao" && isPay(p.desc) && p.valor * flip > 0) {
@@ -4558,8 +4559,16 @@ function buildRecon(parsed, account) {
         sug.sub = subs.includes(want) ? want : (subs.find((s) => s !== IMV_CAT) || "");
       }
     }
-    return { id: "imp" + idx, raw: p.desc, valor: Math.abs(valor) * (isDesp ? -1 : 1), iso: p.iso, sug, conf, match: match ? `${match.desc} · ${match.data}` : null, matchId: match ? match.id : null, status, note, pulado, autoIgn,
-      aprend: apr ? { exemplo: apr.exemplo, n: apr.n } : (rule ? { regra: true } : null) }; // de onde veio a sugestão (mostrado no card)
+    // conta de temporada (relatório ligado): crédito com o MESMO valor de um repasse do CSV do Airbnb já vem como
+    // locação; "Rendimentos" da conta remunerada vai pra categoria de rendimentos. Fora dessas contas, nada muda.
+    let abConf = null;
+    if (tmpEnabled() && !isDesp && !inst) {
+      const ab = tmpRepasseDoExtrato(p.iso, valor, repUsados), rd = !ab && /^rendimentos?$/i.test((p.desc || "").trim()) ? tmpRendimentoCat() : null;
+      if (ab && ab.cat) { sug.tipo = "receita"; sug.cat = ab.cat; sug.sub = ab.sub; abConf = 97; note = `Repasse do Airbnb de ${ab.rp.d.slice(8, 10)}/${ab.rp.d.slice(5, 7)}${ab.hosp.length ? " — " + ab.hosp.join(", ") : ""}`; }
+      else if (rd) { sug.tipo = "receita"; sug.cat = rd.cat; sug.sub = rd.sub; abConf = 90; }
+    }
+    return { id: "imp" + idx, raw: p.desc, valor: Math.abs(valor) * (isDesp ? -1 : 1), iso: p.iso, sug, conf: abConf || conf, match: match ? `${match.desc} · ${match.data}` : null, matchId: match ? match.id : null, status, note, pulado, autoIgn,
+      aprend: abConf ? null : apr ? { exemplo: apr.exemplo, n: apr.n } : (rule ? { regra: true } : null) }; // de onde veio a sugestão (mostrado no card)
   });
 }
 let _manSeq = 0;
