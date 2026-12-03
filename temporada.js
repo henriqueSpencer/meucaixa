@@ -72,15 +72,12 @@ function tmpRendimentoCat() { // "Rendimentos" diários da conta remunerada → 
   return c ? { cat: c.nome, sub: c.subs.find((s) => /rendiment/i.test(s)) } : null;
 }
 // noites DORMIDAS no mês (ocupação é sempre de calendário): reserva que atravessa a virada conta em cada mês
-function tmpNoitesMes(ym) {
+function tmpNm(r, ym) { // noites desta reserva que caem DENTRO do mês (cancelada = 0: a noite ficou livre)
+  if (!r.i || !r.f || /cancel/i.test(r.st || "")) return 0;
   const [y, m] = ym.split("-").map(Number), ini = Date.UTC(y, m - 1, 1) / 864e5, fim = Date.UTC(y, m, 1) / 864e5;
-  let noites = 0;
-  tmpData().reservas.forEach((r) => {
-    if (!r.i || !r.f || /cancel/i.test(r.st || "")) return;
-    const a = tmpDia(r.i), b = Math.max(tmpDia(r.f), a + 1); noites += Math.max(0, Math.min(b, fim) - Math.max(a, ini));
-  });
-  return noites;
+  const a = tmpDia(r.i), b = Math.max(tmpDia(r.f), a + 1); return Math.max(0, Math.min(b, fim) - Math.max(a, ini));
 }
+function tmpNoitesMes(ym) { return tmpData().reservas.reduce((s, r) => s + tmpNm(r, ym), 0); }
 
 /* ---------- cálculo do mês ----------
    RECEITA  = hospedagens PAGAS no mês (linhas do CSV do Airbnb, pela data do repasse — é a mesma data em
@@ -115,8 +112,14 @@ function tmpCalc(ym) {
     (r.ajs || []).forEach((a) => { if (a.d.slice(0, 7) === ym) est.push({ k: "ajuste", r, d: a.d, liq: a.v, taxa: -numOr0(a.t), bruto: a.v - numOr0(a.t), limp: 0, n: 0, ext: noExtrato(a.d) }); });
     if (!r.pago && !cancel && (r.prev || r.i || "").slice(0, 7) === ym) est.push({ k: "pend", r, d: r.prev || r.i, liq: l0, taxa: t0, bruto: l0 + t0, limp: numOr0(r.limp), n: r.n });
   });
+  // + hospedagens que DORMIRAM neste mês mas foram (ou serão) pagas em outro: não somam valor aqui, mas é delas
+  // que sai parte da ocupação — listadas, a conta das noites fecha na própria tabela
+  const nasLinhas = new Set(est.map((e) => e.r.c));
+  d.reservas.forEach((r) => { if (!nasLinhas.has(r.c) && tmpNm(r, ym) > 0) est.push({ k: "fora", r, d: r.pago || r.prev || r.i, liq: 0, taxa: 0, bruto: 0, limp: 0, n: r.n }); });
+  // as noites de uma reserva entram UMA vez: na linha dela; se neste mês só há o ajuste, é ele que as carrega
+  const jaContou = new Set(); est.slice().sort((x, y) => (x.k === "ajuste") - (y.k === "ajuste")).forEach((e) => { e.nm = jaContou.has(e.r.c) ? 0 : tmpNm(e.r, ym); jaContou.add(e.r.c); });
   est.sort((a, b) => (a.r.i || "").localeCompare(b.r.i || "") || a.d.localeCompare(b.d));
-  const pagas = est.filter((e) => e.k !== "pend"), pend = est.filter((e) => e.k === "pend");
+  const pagas = est.filter((e) => e.k === "reserva" || e.k === "ajuste"), pend = est.filter((e) => e.k === "pend");
   const sum = (l, k) => l.reduce((s, e) => s + e[k], 0);
   const recCats = lista(R, "receita"), desp = lista(D, "despesa");
   const recAb = sum(pagas, "liq"), outras = soma(recCats), rec = recAb + outras;
@@ -124,7 +127,8 @@ function tmpCalc(ym) {
   const [y, m] = ym.split("-").map(Number), dias = new Date(y, m, 0).getDate();
   const nAb = d.reservas.length ? tmpNoitesMes(ym) : 0, doAirbnb = nAb > 0;
   const noites = doAirbnb ? nAb : Math.max(0, numOr0(d.noites[ym]));
-  const comN = est.filter((e) => e.n > 0), nEst = sum(comN, "n"); // diária = o que o hóspede pagou por noite, sem a limpeza
+  // diária média NA MESMA BASE da ocupação: de cada reserva, (pago pelo hóspede − limpeza) ÷ noites dela × noites neste mês
+  let dNum = 0; d.reservas.forEach((r) => { const nm = tmpNm(r, ym); if (nm && r.n) { const v = tmpResv(r); dNum += (v.bruto - v.limp) / r.n * nm; } });
   const foraSai = lista(FS, "despesa"), foraEntra = lista(FE, "receita");
   return {
     ym, est, pagas, pend, recAb, brutoAb: sum(pagas, "bruto"), taxaAb: sum(pagas, "taxa"), aReceber: sum(pend, "liq"),
@@ -133,7 +137,7 @@ function tmpCalc(ym) {
     margem: rec > 0 ? (rec - custos) / rec : null,
     foraSai, foraEntra, invest: soma(foraSai), aportes: soma(foraEntra),
     dias, noites, doAirbnb, ocup: noites ? Math.min(1, noites / dias) : null,
-    diaria: nEst ? (sum(comN, "bruto") - sum(comN, "limp")) / nEst : (noites && !doAirbnb ? rec / noites : null),
+    diaria: doAirbnb ? dNum / noites : (noites ? rec / noites : null),
     vazio: !est.length && !recCats.length && !desp.length && !foraSai.length && !foraEntra.length,
   };
 }
@@ -158,22 +162,25 @@ function tmpDeltaHTML(dl, n) {
 /* ---------- tela: uma "prestação de contas" do mês ---------- */
 const tmpDM = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "—");
 const tmpV2 = (v) => (numOr0(v) < 0 ? "−" : "") + "R$ " + fmtNum(v);
+// "3" quando a estadia inteira é do mês; "2 de 4" quando atravessa a virada; "—" pra ajuste/cancelada
+const tmpNoiTxt = (e) => (e.cancel || !e.r.n || (e.k === "ajuste" && !e.nm) ? "—" : e.nm < e.r.n ? `${e.nm} de ${e.r.n}` : String(e.r.n));
 function tmpEstadiasHTML(c) {
   if (!c.est.length) return "";
   const linhas = c.est.map((e) => {
     const r = e.r;
     const tag = e.k === "ajuste" ? `<em class="bad">ajuste</em>` : e.cancel ? `<em class="bad">cancelada</em>` : "";
-    const st = e.k === "pend" ? `<em>a receber ${tmpDM(e.d)}</em>` : e.ext ? `<em class="ok" title="Depósito localizado no extrato em ${tmpDM(e.ext)}">✓ extrato</em>` : `<i class="tmp-nx" title="Repasse de ${tmpDM(e.d)} ainda não localizado no extrato">—</i>`;
-    return `<div class="tmp-h-r${e.k === "pend" ? " pend" : ""}"><span class="tmp-h-n">${_esc(r.h || "—")} ${tag}</span><span class="num">${tmpDM(r.i)}</span><span class="num">${tmpDM(r.f)}</span><span class="c-canal">Airbnb</span><span class="num c-noi">${e.n || "—"}</span><span class="num c-bru">${tmpV2(e.bruto)}</span><span class="num c-tax">${tmpV2(-e.taxa)}</span><span class="num tmp-h-l">${tmpV2(e.liq)}</span><span class="c-st">${st}</span></div>`;
+    const st = e.k === "fora" ? `<em class="mut">${e.r.pago ? "paga" : "a receber"} em ${MES3[+e.d.slice(5, 7) - 1].toLowerCase()}</em>` : e.k === "pend" ? `<em>a receber ${tmpDM(e.d)}</em>` : e.ext ? `<em class="ok" title="Depósito localizado no extrato em ${tmpDM(e.ext)}">✓ extrato</em>` : `<i class="tmp-nx" title="Repasse de ${tmpDM(e.d)} ainda não localizado no extrato">—</i>`;
+    return `<div class="tmp-h-r${e.k === "pend" || e.k === "fora" ? " pend" : ""}"><span class="tmp-h-n">${_esc(r.h || "—")} ${tag}</span><span class="num">${tmpDM(r.i)}</span><span class="num">${tmpDM(r.f)}</span><span class="c-canal">Airbnb</span><span class="num c-noi">${tmpNoiTxt(e)}</span>${e.k === "fora" ? `<span class="num c-bru">—</span><span class="num c-tax">—</span><span class="num tmp-h-l">—</span>` : `<span class="num c-bru">${tmpV2(e.bruto)}</span><span class="num c-tax">${tmpV2(-e.taxa)}</span><span class="num tmp-h-l">${tmpV2(e.liq)}</span>`}<span class="c-st">${st}</span></div>`;
   }).join("");
-  const nn = c.est.reduce((s, e) => s + e.n, 0);
+  const nn = c.est.reduce((s, e) => s + e.nm, 0);
   return `<div class="tmp-sheet-sec"><h4>Hospedagens</h4>
     <div class="tmp-h">
-      <div class="tmp-h-r cab"><span>Hóspede</span><span>Check-in</span><span>Check-out</span><span class="c-canal">Canal</span><span class="c-noi">Noites</span><span class="c-bru">Pago pelo hóspede</span><span class="c-tax">Taxa do Airbnb</span><span>Receita líquida</span><span class="c-st"></span></div>
+      <div class="tmp-h-r cab"><span>Hóspede</span><span>Check-in</span><span>Check-out</span><span class="c-canal">Canal</span><span class="c-noi">Noites no mês</span><span class="c-bru">Pago pelo hóspede</span><span class="c-tax">Taxa do Airbnb</span><span>Receita líquida</span><span class="c-st"></span></div>
       ${linhas}
       <div class="tmp-h-r tot"><span>Recebido no mês</span><span></span><span></span><span class="c-canal"></span><span class="num c-noi">${nn || ""}</span><span class="num c-bru">${tmpV2(c.brutoAb)}</span><span class="num c-tax">${tmpV2(-c.taxaAb)}</span><span class="num tmp-h-l">${tmpV2(c.recAb)}</span><span class="c-st"></span></div>
       ${c.aReceber > 0.005 ? `<div class="tmp-h-r tot pend"><span>Ainda a receber neste mês</span><span></span><span></span><span class="c-canal"></span><span class="c-noi"></span><span class="c-bru"></span><span class="c-tax"></span><span class="num tmp-h-l">${tmpV2(c.aReceber)}</span><span class="c-st"></span></div>` : ""}
     </div>
+    <p class="tmp-hint">A <b>ocupação</b> conta as noites dormidas em ${monthLabel(c.ym)} (${nn} de ${c.dias}), mesmo quando o pagamento caiu em outro mês. Os <b>valores</b> entram no mês em que o Airbnb pagou.</p>
     ${c.semExtrato ? `<p class="tmp-hint">${c.txNoMes ? `${c.semExtrato} ${c.semExtrato === 1 ? "linha ainda não foi localizada" : "linhas ainda não foram localizadas"} no extrato do banco (mesmo valor, data próxima).` : "O extrato do banco deste mês ainda não foi importado — os valores acima vêm do CSV do Airbnb."}</p>` : ""}</div>`;
 }
 // cor de cada categoria de despesa: pela POSIÇÃO na árvore, então a mesma categoria tem a mesma cor em todo mês e em toda peça
@@ -292,7 +299,7 @@ function tmpResumoTexto(ym) {
   L.push(`*${d.nome ? d.nome + " — " : ""}${monthLabel(ym)}*`, "");
   if (c.est.length) {
     L.push(`*Hospedagens: ${tmpR(c.recAb)}*`);
-    c.est.forEach((e) => L.push(`• ${tmpDM(e.r.i)} → ${tmpDM(e.r.f)}${e.n ? ` · ${e.n} ${e.n === 1 ? "noite" : "noites"}` : ""}: ${tmpRS(e.liq)}${e.k === "ajuste" ? " (ajuste)" : e.cancel ? " (cancelada)" : e.k === "pend" ? " (a receber)" : ""}`));
+    c.est.filter((e) => e.k !== "fora").forEach((e) => L.push(`• ${tmpDM(e.r.i)} → ${tmpDM(e.r.f)}${e.n ? ` · ${e.n} ${e.n === 1 ? "noite" : "noites"}` : ""}: ${tmpRS(e.liq)}${e.k === "ajuste" ? " (ajuste)" : e.cancel ? " (cancelada)" : e.k === "pend" ? " (a receber)" : ""}`));
   }
   if (c.noites) L.push(`${c.noites} de ${c.dias} noites ocupadas (${tmpPct(c.ocup)})${c.diaria != null ? ` · diária média ${tmpR(c.diaria)}` : ""}`);
   const subsDe = (o) => { const ks = Object.keys(o.subs).filter((k) => k && Math.abs(o.subs[k]) > 0.005); return ks.length > 1 || (ks.length === 1 && ks[0] !== o.nome) ? ` (${ks.map((k) => `${k} ${tmpR(o.subs[k])}`).join(" · ")})` : ""; };
@@ -327,7 +334,7 @@ function tmpCanvas(ym) {
     linhas.push({ k: "gap" }); };
   if (c.est.length) {
     linhas.push({ k: "h", l: "Hospedagens", r: tmpR(c.recAb) });
-    c.est.forEach((e) => linhas.push({ k: "c", l: `${tmpDM(e.r.i)} → ${tmpDM(e.r.f)}  ·  ${(e.r.h || "").split(" ")[0]}${e.n ? `  ·  ${e.n} ${e.n === 1 ? "noite" : "noites"}` : ""}${e.k === "ajuste" ? "  (ajuste)" : e.cancel ? "  (cancelada)" : e.k === "pend" ? "  (a receber)" : ""}`, r: tmpRS(e.liq) }));
+    c.est.filter((e) => e.k !== "fora").forEach((e) => linhas.push({ k: "c", l: `${tmpDM(e.r.i)} → ${tmpDM(e.r.f)}  ·  ${(e.r.h || "").split(" ")[0]}${e.n ? `  ·  ${e.n} ${e.n === 1 ? "noite" : "noites"}` : ""}${e.k === "ajuste" ? "  (ajuste)" : e.cancel ? "  (cancelada)" : e.k === "pend" ? "  (a receber)" : ""}`, r: tmpRS(e.liq) }));
     linhas.push({ k: "gap" });
   }
   bloco(c.est.length ? "Outras receitas" : "Receitas", c.outras, "", c.recCats);
@@ -422,16 +429,17 @@ function tmpPdfPaginas(ym) {
   if (c.est.length) {
     secao("Hospedagens");
     const col = { h: M, ci: 452, co: 548, n: 700, b: 866, t: 1012, l: R }, cab = (s, x, al) => tx(s, x, y + 16, f(600, 13.5), FRACO, al);
-    cab("HÓSPEDE", col.h); cab("CHECK-IN", col.ci); cab("CHECK-OUT", col.co); cab("NOITES", col.n, "right"); cab("PAGO PELO HÓSPEDE", col.b, "right"); cab("TAXA DO AIRBNB", col.t, "right"); cab("RECEITA LÍQUIDA", col.l, "right"); y += 26; risco(y, HAIR); y += 2;
+    cab("HÓSPEDE", col.h); cab("CHECK-IN", col.ci); cab("CHECK-OUT", col.co); cab("NOITES NO MÊS", col.n, "right"); cab("PAGO PELO HÓSPEDE", col.b, "right"); cab("TAXA DO AIRBNB", col.t, "right"); cab("RECEITA LÍQUIDA", col.l, "right"); y += 26; risco(y, HAIR); y += 2;
     const lin = (e) => {
-      cabe(34); const r = e.r, pend = e.k === "pend", cor = pend ? FRACO : INK, obs = e.k === "ajuste" ? "  (ajuste)" : e.cancel ? "  (cancelada)" : pend ? `  (a receber ${tmpDM(e.d)})` : "";
+      cabe(34); const r = e.r, fora = e.k === "fora", pend = e.k === "pend" || fora, cor = pend ? FRACO : INK, obs = e.k === "ajuste" ? "  (ajuste)" : e.cancel ? "  (cancelada)" : fora ? `  (${r.pago ? "paga" : "a receber"} em ${MES3[+e.d.slice(5, 7) - 1].toLowerCase()})` : pend ? `  (a receber ${tmpDM(e.d)})` : "";
       tx(corta((r.h || "—") + obs, 350, f(400, 18)), col.h, y + 22, f(400, 18), cor); tx(tmpDM(r.i), col.ci, y + 22, f(400, 18), cor); tx(tmpDM(r.f), col.co, y + 22, f(400, 18), cor);
-      tx(e.n || "—", col.n, y + 22, f(400, 18), cor, "right"); tx(tmpV2(e.bruto), col.b, y + 22, f(400, 18), cor, "right"); tx(tmpV2(-e.taxa), col.t, y + 22, f(400, 18), cor, "right"); tx(tmpV2(e.liq), col.l, y + 22, f(600, 18), cor, "right");
+      tx(tmpNoiTxt(e), col.n, y + 22, f(400, 18), cor, "right"); tx(fora ? "—" : tmpV2(e.bruto), col.b, y + 22, f(400, 18), cor, "right"); tx(fora ? "—" : tmpV2(-e.taxa), col.t, y + 22, f(400, 18), cor, "right"); tx(fora ? "—" : tmpV2(e.liq), col.l, y + 22, f(600, 18), cor, "right");
       y += 32; risco(y, HAIR);
     };
     c.est.forEach(lin);
-    cabe(40); risco(y, FORTE, 1.5); tx("Recebido no mês", col.h, y + 26, f(700, 18), INK); tx(c.est.reduce((s, e) => s + e.n, 0) || "", col.n, y + 26, f(700, 18), INK, "right"); tx(tmpV2(c.brutoAb), col.b, y + 26, f(700, 18), INK, "right"); tx(tmpV2(-c.taxaAb), col.t, y + 26, f(700, 18), INK, "right"); tx(tmpV2(c.recAb), col.l, y + 26, f(700, 18), INK, "right"); y += 38;
+    cabe(40); risco(y, FORTE, 1.5); tx("Recebido no mês", col.h, y + 26, f(700, 18), INK); tx(c.est.reduce((s, e) => s + e.nm, 0) || "", col.n, y + 26, f(700, 18), INK, "right"); tx(tmpV2(c.brutoAb), col.b, y + 26, f(700, 18), INK, "right"); tx(tmpV2(-c.taxaAb), col.t, y + 26, f(700, 18), INK, "right"); tx(tmpV2(c.recAb), col.l, y + 26, f(700, 18), INK, "right"); y += 38;
     if (c.aReceber > 0.005) { cabe(30); tx("Ainda a receber neste mês", col.h, y + 18, f(400, 18), FRACO); tx(tmpV2(c.aReceber), col.l, y + 18, f(600, 18), FRACO, "right"); y += 30; }
+    cabe(30); tx(`Ocupação: noites dormidas em ${monthLabel(ym)}, mesmo quando pagas em outro mês. Valores: no mês em que o Airbnb pagou.`, col.h, y + 16, f(400, 14.5), FRACO); y += 28;
   }
   if (c.recCats.length) { secao(c.est.length ? "Outras receitas" : "Receitas", tmpV2(c.outras)); cats(c.recCats, 1, false); }
   secao("Despesas e manutenções", tmpV2(-c.custos));
