@@ -255,7 +255,8 @@ function viewTemporada() {
     <div class="tmp-acts"><span class="tmp-msg" data-tmp-msg></span>
       <button class="ghost" data-tmp-import>Importar do Airbnb</button>
       <button class="ghost" data-tmp-share="texto">Copiar resumo</button>
-      <button class="ghost" data-tmp-share="imagem">Gerar imagem</button></div>
+      <button class="ghost" data-tmp-share="imagem">Imagem</button>
+      <button class="cta" data-tmp-share="pdf">Baixar PDF</button></div>
   </div>${corrente ? `<p class="tmp-hint tmp-parcial">Mês em andamento — os números ainda vão mudar.</p>` : futuro ? `<p class="tmp-hint tmp-parcial">Mês futuro — só o que já está reservado.</p>` : ""}`;
   const kpi = (rot, val, extra, cls) => `<div class="tmp-kpi"><span class="tmp-kpi-l">${rot}</span><b class="tmp-kpi-v num ${cls || ""}">${val}</b>${extra}</div>`;
   const kpis = `<div class="tmp-kpis">
@@ -371,6 +372,114 @@ function tmpShareImagem(ym) {
   }, "image/png");
 }
 
+/* ---------- PDF do mês (prestação de contas completa, pra mandar aos proprietários) ----------
+   Sem lib: a folha é desenhada em canvas, página a página (A4), cada página vira um JPEG e um escritor de
+   PDF mínimo (`tmpPdfDeJpegs`) embrulha as imagens. É a mesma folha da tela — hospedagens uma a uma,
+   despesas por categoria → subcategoria → lançamento — em fundo branco, pronta pra imprimir. */
+function tmpPdfPaginas(ym) {
+  const d = tmpData(), c = tmpCalc(ym), med = tmpMedia(ym);
+  const W = 1240, H = 1754, M = 84, K = 1.5, F = "Inter, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif";
+  const INK = "#1B1D17", SUB = "#5F6157", FRACO = "#8E8F82", POS = "#23875A", NEG = "#B8412F", HAIR = "#DDD9CC", FORTE = "#B9B4A2";
+  const pags = []; let g, y;
+  const nova = () => { const cv = document.createElement("canvas"); cv.width = W * K; cv.height = H * K; g = cv.getContext("2d"); g.scale(K, K); g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, W, H); g.textBaseline = "alphabetic"; pags.push({ cv, g }); y = M; };
+  const cabe = (h) => { if (y + h > H - M - 34) nova(); };
+  const tx = (s, x, yy, font, cor, al) => { g.font = font; g.fillStyle = cor; g.textAlign = al || "left"; g.fillText(String(s), x, yy); };
+  const corta = (s, max, font) => { s = String(s || ""); g.font = font; if (g.measureText(s).width <= max) return s; while (s.length > 1 && g.measureText(s + "…").width > max) s = s.slice(0, -1); return s + "…"; };
+  const risco = (yy, cor, w) => { g.strokeStyle = cor || HAIR; g.lineWidth = w || 1; g.beginPath(); g.moveTo(M, yy); g.lineTo(W - M, yy); g.stroke(); };
+  const R = W - M, f = (peso, px) => `${peso} ${px}px ${F}`;
+  const secao = (tit, total, nota) => { cabe(96); y += 18; tx(tit, M, y + 22, f(700, 23), INK); if (nota) { const w = g.measureText(tit).width; tx(nota, M + w + 12, y + 22, f(400, 17), FRACO); } if (total != null) tx(total, R, y + 22, f(700, 23), INK, "right"); y += 36; risco(y, FORTE, 1.5); y += 8; };
+  const cats = (lista, sinal, comCor) => lista.forEach((o) => {
+    cabe(74);
+    if (comCor) { g.fillStyle = tmpCor(o.nome); g.fillRect(M, y + 13, 11, 11); }
+    tx(o.nome, M + (comCor ? 20 : 0), y + 25, f(600, 20), INK); tx(tmpV2(o.total * sinal), R, y + 25, f(600, 20), INK, "right"); y += 36;
+    const arv = ((catTree.despesa || []).concat(catTree.receita || []).find((x) => x.nome === o.nome) || {}).subs || [], ix = (n) => { const i = arv.indexOf(n); return i < 0 ? 999 : i; };
+    Object.keys(o.subs).sort((a, b) => ix(a) - ix(b)).forEach((sb) => {
+      const txs = o.tx.filter((t) => (t.sub || "") === sb).sort((a, b) => (a.iso || "").localeCompare(b.iso || ""));
+      cabe(30); tx((sb || "Sem subcategoria") + (txs.length > 1 ? `  ·  ${txs.length} lançamentos` : ""), M + 26, y + 20, f(400, 18), INK); tx(tmpV2(o.subs[sb] * sinal), R, y + 20, f(400, 18), INK, "right"); y += 29;
+      if (txs.length <= 6) txs.forEach((t) => { cabe(25); const v = (t.tipo === "reembolso" ? -1 : 1) * Math.abs(numOr0(t.valor)) * sinal; tx(tmpDM(t.iso), M + 50, y + 17, f(400, 15.5), FRACO); tx(corta((t.desc || "") + (t.tipo === "reembolso" ? "  (reembolso)" : ""), 760, f(400, 15.5)), M + 112, y + 17, f(400, 15.5), SUB); tx(tmpV2(v), R, y + 17, f(400, 15.5), SUB, "right"); y += 24; });
+    });
+    y += 6; risco(y, HAIR); y += 4;
+  });
+  nova();
+  // cabeçalho
+  tx(d.nome || "Prestação de contas", M, y + 36, f(700, 40), INK); tx("Prestação de contas  ·  " + monthLabel(ym), M, y + 70, f(400, 22), SUB); y += 96; risco(y, FORTE, 1.5); y += 34;
+  const kw = (W - 2 * M) / 4, dl = med && tmpDelta(c.resultado, med.resultado);
+  [["Receita líquida", tmpR(c.rec), INK, ""], ["Despesas", tmpR(c.custos), INK, c.rec > 0 ? tmpPct(c.custos / c.rec) + " da receita" : ""],
+   ["Resultado", tmpRS(c.resultado), c.resultado < 0 ? NEG : POS, (c.margem != null ? "margem " + tmpPct(c.margem) : "") + (dl ? `  ·  ${dl.txt} vs. média` : "")],
+   ["Ocupação", c.ocup != null ? tmpPct(c.ocup) : "—", INK, c.noites ? `${c.noites} de ${c.dias} noites` + (c.diaria != null ? `  ·  diária ${tmpR(c.diaria)}` : "") : ""]]
+    .forEach((k, i) => { const x = M + kw * i; tx(k[0], x, y, f(500, 17), SUB); tx(k[1], x, y + 40, f(700, 32), k[2]); if (k[3]) tx(corta(k[3], kw - 14, f(400, 15)), x, y + 64, f(400, 15), FRACO); });
+  y += 96;
+  // para onde foi a receita
+  if (c.rec > 0 || c.custos > 0) {
+    const base = Math.max(c.rec, c.custos), seg = c.desp.filter((o) => o.total > 0).map((o) => ({ n: o.nome, v: o.total, cor: tmpCor(o.nome) }));
+    if (c.resultado > 0) seg.push({ n: "Resultado", v: c.resultado, cor: POS });
+    tx("Para onde foi a receita", M, y, f(600, 16), SUB); y += 12; let x = M; const larg = W - 2 * M;
+    seg.forEach((sg) => { const w = sg.v / base * larg; g.fillStyle = sg.cor; g.fillRect(x, y, Math.max(1, w - 2), 20); x += w; }); y += 46; x = M;
+    seg.forEach((sg) => { const rot = `${sg.n}  ${tmpR(sg.v)}${c.rec > 0 ? "  " + tmpPct(sg.v / c.rec) : ""}`; g.font = f(400, 15.5); const w = g.measureText(rot).width + 44; if (x + w > R + 20) { x = M; y += 26; } g.fillStyle = sg.cor; g.fillRect(x, y - 11, 11, 11); tx(rot, x + 18, y, f(400, 15.5), SUB); x += w; });
+    y += 18;
+  }
+  // hospedagens
+  if (c.est.length) {
+    secao("Hospedagens");
+    const col = { h: M, ci: 452, co: 548, n: 700, b: 866, t: 1012, l: R }, cab = (s, x, al) => tx(s, x, y + 16, f(600, 13.5), FRACO, al);
+    cab("HÓSPEDE", col.h); cab("CHECK-IN", col.ci); cab("CHECK-OUT", col.co); cab("NOITES", col.n, "right"); cab("PAGO PELO HÓSPEDE", col.b, "right"); cab("TAXA DO AIRBNB", col.t, "right"); cab("RECEITA LÍQUIDA", col.l, "right"); y += 26; risco(y, HAIR); y += 2;
+    const lin = (e) => {
+      cabe(34); const r = e.r, pend = e.k === "pend", cor = pend ? FRACO : INK, obs = e.k === "ajuste" ? "  (ajuste)" : e.cancel ? "  (cancelada)" : pend ? `  (a receber ${tmpDM(e.d)})` : "";
+      tx(corta((r.h || "—") + obs, 350, f(400, 18)), col.h, y + 22, f(400, 18), cor); tx(tmpDM(r.i), col.ci, y + 22, f(400, 18), cor); tx(tmpDM(r.f), col.co, y + 22, f(400, 18), cor);
+      tx(e.n || "—", col.n, y + 22, f(400, 18), cor, "right"); tx(tmpV2(e.bruto), col.b, y + 22, f(400, 18), cor, "right"); tx(tmpV2(-e.taxa), col.t, y + 22, f(400, 18), cor, "right"); tx(tmpV2(e.liq), col.l, y + 22, f(600, 18), cor, "right");
+      y += 32; risco(y, HAIR);
+    };
+    c.est.forEach(lin);
+    cabe(40); risco(y, FORTE, 1.5); tx("Recebido no mês", col.h, y + 26, f(700, 18), INK); tx(c.est.reduce((s, e) => s + e.n, 0) || "", col.n, y + 26, f(700, 18), INK, "right"); tx(tmpV2(c.brutoAb), col.b, y + 26, f(700, 18), INK, "right"); tx(tmpV2(-c.taxaAb), col.t, y + 26, f(700, 18), INK, "right"); tx(tmpV2(c.recAb), col.l, y + 26, f(700, 18), INK, "right"); y += 38;
+    if (c.aReceber > 0.005) { cabe(30); tx("Ainda a receber neste mês", col.h, y + 18, f(400, 18), FRACO); tx(tmpV2(c.aReceber), col.l, y + 18, f(600, 18), FRACO, "right"); y += 30; }
+  }
+  if (c.recCats.length) { secao(c.est.length ? "Outras receitas" : "Receitas", tmpV2(c.outras)); cats(c.recCats, 1, false); }
+  secao("Despesas e manutenções", tmpV2(-c.custos));
+  if (c.desp.length) cats(c.desp, -1, true); else { tx("Nenhuma despesa lançada neste mês.", M, y + 22, f(400, 17), FRACO); y += 36; }
+  // fechamento
+  cabe(170); y += 18; g.fillStyle = "#F4F1E7"; g.fillRect(M, y, W - 2 * M, 136);
+  tx("Receita líquida", M + 22, y + 36, f(400, 19), SUB); tx(tmpV2(c.rec), R - 22, y + 36, f(500, 19), INK, "right");
+  tx("Despesas", M + 22, y + 66, f(400, 19), SUB); tx(tmpV2(-c.custos), R - 22, y + 66, f(500, 19), INK, "right");
+  g.strokeStyle = FORTE; g.lineWidth = 1.5; g.beginPath(); g.moveTo(M + 22, y + 82); g.lineTo(R - 22, y + 82); g.stroke();
+  tx("Resultado do mês" + (c.margem != null ? `   margem ${tmpPct(c.margem)}` : ""), M + 22, y + 116, f(700, 22), INK); tx(tmpV2(c.resultado), R - 22, y + 116, f(700, 26), c.resultado < 0 ? NEG : POS, "right"); y += 150;
+  if (c.foraEntra.length || c.foraSai.length) { secao("Fora do resultado do mês", null, "aportes, investimento no imóvel, retiradas"); cats(c.foraEntra, 1, false); cats(c.foraSai, -1, false); }
+  if (d.socios.length) { secao("Divisão do resultado"); d.socios.forEach((s) => { cabe(32); tx(`${s.nome || "—"}  (${numOr0(s.pct)}%)`, M, y + 22, f(400, 19), INK); tx(tmpV2(c.resultado * numOr0(s.pct) / 100), R, y + 22, f(600, 19), INK, "right"); y += 32; }); }
+  const ar = tmpReceber(); if (ar.n) { cabe(60); y += 22; tx(`A receber do Airbnb: ${tmpV2(ar.total)} em ${ar.n} ${ar.n === 1 ? "reserva já confirmada" : "reservas já confirmadas"}.`, M, y + 18, f(400, 17), SUB); y += 30; }
+  pags.forEach((p, i) => { g = p.g; risco(H - M + 4, HAIR); tx(`${d.nome ? d.nome + "  ·  " : ""}${monthLabel(ym)}`, M, H - M + 30, f(400, 14), FRACO); tx(`Gerado em ${TODAY_ISO.split("-").reverse().join("/")}  ·  página ${i + 1} de ${pags.length}`, R, H - M + 30, f(400, 14), FRACO, "right"); });
+  return pags.map((p) => p.cv);
+}
+// escritor de PDF mínimo: uma página A4 por JPEG. `jpegs` = [{ bytes: Uint8Array, w, h }]
+function tmpPdfDeJpegs(jpegs) {
+  const enc = new TextEncoder(), partes = [], offs = []; let len = 0;
+  const push = (x) => { const b = typeof x === "string" ? enc.encode(x) : x; partes.push(b); len += b.length; };
+  const obj = (n, corpo) => { offs[n] = len; push(`${n} 0 obj\n`); corpo(); push(`\nendobj\n`); };
+  push("%PDF-1.4\n%âãÏÓ\n");
+  obj(1, () => push("<< /Type /Catalog /Pages 2 0 R >>"));
+  obj(2, () => push(`<< /Type /Pages /Count ${jpegs.length} /Kids [${jpegs.map((_, i) => `${3 + 3 * i} 0 R`).join(" ")}] >>`));
+  jpegs.forEach((p, i) => {
+    const a = 3 + 3 * i, cont = "q 595.28 0 0 841.89 0 0 cm /Im0 Do Q";
+    obj(a, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${a + 2} 0 R >> >> /Contents ${a + 1} 0 R >>`));
+    obj(a + 1, () => push(`<< /Length ${cont.length} >>\nstream\n${cont}\nendstream`));
+    obj(a + 2, () => { push(`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.bytes.length} >>\nstream\n`); push(p.bytes); push("\nendstream"); });
+  });
+  const xref = len, total = 3 + 3 * jpegs.length;
+  push(`xref\n0 ${total}\n0000000000 65535 f \n`); for (let k = 1; k < total; k++) push(String(offs[k]).padStart(10, "0") + " 00000 n \n");
+  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(partes, { type: "application/pdf" });
+}
+function tmpPdfBlob(ym) {
+  return tmpPdfDeJpegs(tmpPdfPaginas(ym).map((cv) => { const b = atob(cv.toDataURL("image/jpeg", 0.92).split(",")[1]), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return { bytes: u, w: cv.width, h: cv.height }; }));
+}
+async function tmpSharePdf(ym) {
+  let blob; try { blob = tmpPdfBlob(ym); } catch (e) { tmpMsg("Não consegui gerar o PDF"); mclog("temporada: erro no PDF", { msg: String(e && e.message) }); return; }
+  const slug = (tmpData().nome || "relatorio").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "relatorio";
+  const nome = `${slug}-${ym}.pdf`, file = new File([blob], nome, { type: "application/pdf" });
+  // no celular abre a folha de compartilhar (WhatsApp direto); no computador baixa o arquivo
+  try { if (matchMedia("(hover:none)").matches && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nome; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800); tmpMsg("PDF baixado: " + nome);
+}
+
 /* ---------- eventos (delegação própria, prefixo data-tmp-) ---------- */
 document.addEventListener("click", (e) => {
   const q = (s) => e.target.closest(s);
@@ -380,7 +489,7 @@ document.addEventListener("click", (e) => {
   if ((el = q("[data-tmp-open]"))) { const o = tmpUI().open, k = el.dataset.tmpOpen; if (o[k]) delete o[k]; else o[k] = true; renderViewSoon(); return; }
   if ((el = q("[data-tmp-move]"))) { const d = tmpData(), n = el.dataset.tmpMove, i = d.naoRec.indexOf(n); if (i >= 0) d.naoRec.splice(i, 1); else d.naoRec.push(n); tmpUI().open = {}; tmpSave(); return; }
   if (q("[data-tmp-import]")) { tmpImportPick(); return; }
-  if ((el = q("[data-tmp-share]"))) { if (el.dataset.tmpShare === "texto") tmpShareTexto(tmpYM()); else tmpShareImagem(tmpYM()); return; }
+  if ((el = q("[data-tmp-share]"))) { const k = el.dataset.tmpShare; if (k === "texto") tmpShareTexto(tmpYM()); else if (k === "pdf") tmpSharePdf(tmpYM()); else tmpShareImagem(tmpYM()); return; }
   if (q("[data-tmp-soc-add]")) { const d = tmpData(); const resto = Math.max(0, 100 - d.socios.reduce((s, x) => s + numOr0(x.pct), 0)); d.socios.push({ nome: "", pct: resto }); tmpSave(); return; }
   if ((el = q("[data-tmp-soc-del]"))) { tmpData().socios.splice(+el.dataset.tmpSocDel, 1); tmpSave(); return; }
 });
