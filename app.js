@@ -2599,6 +2599,11 @@ function viewConfig() {
       ${state.prefs && state.prefs.demo ? `<div class="cfg-demo-note"><div class="cfg-demo-txt">${ic("sparkles", 14)}<span><b>Você está vendo dados de exemplo.</b> Quando quiser começar do zero com os seus números, é só limpar.</span></div><button class="pop-danger sm" data-config-cleardemo>${ic("trash", 14)} Zerar dados de exemplo</button></div>` : ""}
     </div>
     <div class="card cfg-card">
+      <div class="cfg-head"><span class="cfg-ic">${ic("settings", 17)}</span><h3>Menu lateral</h3></div>
+      <p class="cfg-p">Escolha a ordem das abas e esconda as que você não usa. Esconder só tira a aba do menu — nenhum dado é apagado e dá para voltar atrás aqui.</p>
+      ${navEditorHTML()}
+    </div>
+    <div class="card cfg-card">
       <div class="cfg-head"><span class="cfg-ic" style="font-size:16px">🏠</span><h3>Imóveis de renda</h3></div>
       <p class="cfg-p">Módulo para gerenciar imóveis alugados: contas por imóvel, inquilinos com histórico e documentos, modelos de contrato, vencimentos com avisos e rentabilidade. Ao ativar, aparece a aba <b>Imóveis</b>.</p>
       <label class="imv-switch"><input type="checkbox" data-imv-enable ${imvEnabled() ? "checked" : ""}><span class="imv-switch-tr"></span><span>${imvEnabled() ? "Módulo ativado" : "Ativar módulo de imóveis"}</span></label>
@@ -2899,6 +2904,51 @@ function viewCrash(err) {
     </details>
   </div>`;
 }
+/* ---------- menu lateral: ordem e itens escondidos, por conta (prefs.navOrder / prefs.navHidden) ----------
+   O usuário reorganiza e esconde abas em Configurações → "Menu lateral". Esconder só tira o botão do menu: a
+   tela continua existindo (atalhos como "ver todas" seguem funcionando) e nenhum dado é tocado. "Configurações"
+   não pode ser escondida — é onde se desfaz. Abas de módulo (Imóveis, Relatório, Admin) só aparecem se o
+   módulo estiver ligado, escondidas ou não. */
+const NAV_PADRAO = ["dashboard", "patrimonial", "imoveis", "temporada", "contas", "transacoes", "conciliacao", "categorias", "historico", "config", "admin"];
+function navOrder() {
+  const o = ((state.prefs && state.prefs.navOrder) || []).filter((k, i, a) => NAV_PADRAO.includes(k) && a.indexOf(k) === i);
+  NAV_PADRAO.forEach((k, i) => { // aba nova (ou nunca ordenada) entra logo depois da vizinha de cima no padrão
+    if (o.includes(k)) return;
+    let pos = 0; for (let j = i - 1; j >= 0; j--) { const p = o.indexOf(NAV_PADRAO[j]); if (p >= 0) { pos = p + 1; break; } }
+    o.splice(pos, 0, k);
+  });
+  return o;
+}
+function navHidden() { return ((state.prefs && state.prefs.navHidden) || []).filter((k) => k !== "config" && NAV_PADRAO.includes(k)); }
+function navDisponivel(k) { return k === "imoveis" ? imvEnabled() : k === "temporada" ? tmpEnabled() : k === "admin" ? !!state.isAdmin : true; }
+function navApply() {
+  const nav = document.querySelector(".nav"); if (!nav) return;
+  const ordem = navOrder(), hid = new Set(navHidden());
+  const atual = [...nav.querySelectorAll(".nav-i[data-tab]")].map((b) => b.dataset.tab);
+  if (atual.join("|") !== ordem.filter((k) => atual.includes(k)).join("|")) ordem.forEach((k) => { const b = nav.querySelector(`.nav-i[data-tab="${k}"]`); if (b) nav.appendChild(b); }); // só mexe no DOM se a ordem mudou
+  ordem.forEach((k) => { const b = nav.querySelector(`.nav-i[data-tab="${k}"]`); if (b) b.style.display = !hid.has(k) && navDisponivel(k) ? "" : "none"; });
+  document.querySelectorAll(".mnav [data-tab]").forEach((b) => { b.style.display = hid.has(b.dataset.tab) ? "none" : ""; });
+}
+function navEditorHTML() {
+  const ordem = navOrder().filter(navDisponivel), hid = new Set(navHidden()), last = ordem.length - 1;
+  return `<div class="dash-editor nav-editor">${ordem.map((k, i) => { const off = hid.has(k);
+    return `<div class="dash-edit-row${off ? " off" : ""}"><span class="der-txt"><b>${PAGE[k][0]}</b><span>${off ? "escondida — não aparece no menu" : PAGE[k][1]}</span></span>
+      ${k === "config" ? `<span class="der-pos">sempre visível</span>` : `<button class="der-vis${off ? " off" : ""}" data-nav-vis="${k}" aria-pressed="${off ? "false" : "true"}">${ic(off ? "eye-off" : "eye", 14)} ${off ? "Escondida" : "Visível"}</button>`}
+      <span class="der-moves"><button class="dash-move" data-nav-move="${k}:up" title="Subir" ${i === 0 ? "disabled" : ""}>${ic("chevron-up", 15)}</button><button class="dash-move" data-nav-move="${k}:down" title="Descer" ${i === last ? "disabled" : ""}>${ic("chevron-down", 15)}</button></span></div>`; }).join("")}</div>`;
+}
+function navMove(k, dir) {
+  const ordem = navOrder(), vis = ordem.filter(navDisponivel), i = vis.indexOf(k), alvo = vis[i + (dir === "up" ? -1 : 1)]; if (i < 0 || !alvo) return;
+  ordem.splice(ordem.indexOf(k), 1); ordem.splice(ordem.indexOf(alvo) + (dir === "up" ? 0 : 1), 0, k);
+  state.prefs.navOrder = ordem; scheduleSave(); renderViewSoon();
+}
+function navToggle(k) {
+  if (k === "config") return; const h = navHidden(), i = h.indexOf(k); if (i >= 0) h.splice(i, 1); else h.push(k);
+  state.prefs.navHidden = h; scheduleSave(); renderViewSoon();
+}
+document.addEventListener("click", (e) => {
+  const mv = e.target.closest("[data-nav-move]"); if (mv) { const [k, d] = mv.dataset.navMove.split(":"); navMove(k, d); return; }
+  const vs = e.target.closest("[data-nav-vis]"); if (vs) navToggle(vs.dataset.navVis);
+});
 // zera SÓ o estado transitório da conciliação (nada do modelo é tocado)
 function crashResetRecon() {
   state.recon = []; state.imported = false; state.editing = null; state.reconFiles = [];
@@ -2913,6 +2963,7 @@ function renderViewInner() {
   // relatório de temporada (Airbnb): mesma regra — aba só existe pra conta com a chave ligada
   const ntEl = document.getElementById("nav-temporada"); if (ntEl) ntEl.style.display = tmpEnabled() ? "" : "none";
   if (state.tab === "temporada" && !tmpEnabled()) state.tab = "dashboard";
+  navApply(); // ordem e abas escondidas do menu lateral (prefs do usuário)
   document.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === state.tab));
   const meta = PAGE[state.tab];
   if (elTitle) elTitle.textContent = meta[0];
@@ -5169,7 +5220,7 @@ async function init() {
 // mostra/esconde o botão de nav Admin conforme state.isAdmin (fica display:none por padrão no HTML)
 function updateAdminNav() {
   const b = document.getElementById("nav-admin");
-  if (b) b.style.display = state.isAdmin ? "" : "none";
+  if (b) b.style.display = state.isAdmin && !navHidden().includes("admin") ? "" : "none";
 }
 // reflete o usuário logado na sidebar (nome/e-mail/inicial) — antes era "Henrique" fixo
 function updateSidebarUser() {

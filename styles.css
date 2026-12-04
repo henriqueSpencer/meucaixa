@@ -1750,3 +1750,4 @@ html,body{margin:0;padding:0;background:#F1EEE4}
 .tmp-onde-l span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap} .tmp-onde-l i{width:9px;height:9px;border-radius:3px;flex:none}
 .tmp-onde-l b{color:var(--ink);font-weight:600} .tmp-onde-l u{text-decoration:none;color:var(--subtle)} .tmp-onde-l .res b{color:var(--pos)}
 @media (max-width:760px){ .tmp-onde{padding:14px 14px 2px} .tmp-onde-l{flex-direction:column;gap:5px} .tmp-i{padding-left:22px} .tmp-s{padding-left:14px} }
+.nav-editor{margin:10px 0 0;max-width:none;gap:6px} .nav-editor .dash-edit-row{cursor:default;padding-top:8px;padding-bottom:8px}
