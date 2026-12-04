@@ -736,8 +736,50 @@ Buildium, AppFolio): o imóvel é uma **dimensão sobre o extrato bancário**, n
 `t.conta !== a.nome` (nada aparece duas vezes na mesma página) e o `acctTxRow` do banco ganhou a tag
 `🏠 imóvel · unidade`, pra enxergar o vínculo dos dois lados.
 
+## Relatório de temporada (Airbnb) — `temporada.js`, EM PRODUÇÃO
+Módulo **opcional por conta** (chave em Configurações → `prefs.temporada.enabled`; aba `temporada` "Relatório",
+botão `#nav-temporada` escondido por padrão). Conta sem a chave não vê nada — é assim que convive com as contas
+pessoais. Script clássico carregado ANTES do `app.js` (como o `imoveis.js`), listeners próprios `data-tmp-*`,
+**não toca no `store.js`**: tudo que ele guarda vive em `prefs.temporada` — `nome`, `socios [{nome,pct}]`,
+`noites {ym:n}` (manual, só usado sem CSV), `reservas` (por código de confirmação) e `repasses` (por código de
+referência). `naoRec` é resto da 1ª versão (recorrente × não recorrente), não é mais lido.
+- **Duas fontes, um relatório.** O **CSV de ganhos do Airbnb** (Hoje → Menu → Ganhos → Exportar CSV; dois
+  arquivos, "Pagos" — tem a coluna `Pago` e linhas Payout/Reserva/Ajuste — e "Programados") é a **receita**:
+  `tmpAirbnbParse` (datas `MM/DD/AAAA`, detecta `DD/MM`; decimal com vírgula entre aspas) + `tmpAirbnbMerge`
+  (idempotente; "programados" é a foto de tudo que falta pagar, então pendente que sumiu do arquivo sai). O
+  Airbnb **não tem API pra anfitrião**. Telefone do hóspede não é guardado. O **extrato do banco** é a despesa.
+- **O elo é o repasse** (`tmpCasamento`): o Payout do CSV e o depósito do extrato têm o **mesmo valor** e data
+  próxima (−2…+7 dias; no Mercado Pago chega como "Pix recebido BANCO INTER SA" no dia do Payout). Depósito
+  casado **não conta como receita avulsa** (somaria em dobro) e a hospedagem ganha "✓ extrato". Na conciliação,
+  `buildRecon` chama `tmpRepasseDoExtrato` (só com a chave ligada): o crédito que bate com um repasse já vem
+  como a categoria que tem a sub "Airbnb", com o hóspede na nota; "Rendimentos" vai pra sub de rendimentos.
+  **Importar o CSV antes do extrato.**
+- **Critérios (decididos com o usuário):** valor da hospedagem entra no mês em que foi **paga** (data do
+  Payout — bate com o banco e com o PDF de ganhos do Airbnb); **ocupação e diária média são de calendário**
+  (`tmpNm` = noites da reserva dentro do mês; cancelada = 0). A tabela lista também a estadia que dormiu no mês
+  mas foi paga em outro (`k:"fora"`, sem valor) — por isso a soma da coluna "Noites no mês" **é** a ocupação.
+  Ajuste (linha `Ajuste` do CSV) soma no líquido e devolve taxa: `bruto = líquido + taxa` (`tmpResv`).
+- **Categoria = resumo, subcategoria = detalhe**, na **ordem da árvore** (não por valor: mesmo desenho todo mês)
+  e cor por posição (`tmpCor`). Categoria com "conta no mês" desligada vai pra "Fora do resultado" (aporte,
+  mobília, retirada dos sócios). A conta do Airbnb usa 4 categorias de despesa no resultado (Operação das
+  estadias · Custos fixos do imóvel · Manutenção e reposição · Taxas e impostos) + "Investimento e sócios" fora.
+- **Saídas:** "Copiar resumo" (texto pro WhatsApp), "Imagem" (`tmpCanvas`) e **"Baixar PDF"** — `tmpPdfPaginas`
+  desenha **uma página A4** em canvas com cara de documento contábil (tabelas com grade, sem cartão/barra
+  colorida — pedido explícito: a 1ª versão "tinha cara de feito por IA" e saía em 2 páginas) e `tmpPdfDeJpegs`
+  é um escritor de PDF mínimo (JPEG embrulhado, sem lib; o texto não é selecionável). Caber em uma página é
+  regra: o conteúdo vira uma lista de linhas de altura conhecida, o desenho escolhe o maior corpo que cabe e,
+  no piso, reduz o detalhe (lançamento → sub → categoria).
+- **Testar:** jsdom como o resto (stub do Store + `applyModel`); canvas/PDF só no **Chrome headless** — gerar o
+  blob, despejar em base64 num `<pre>` (`--dump-dom`) e conferir com `pdfinfo`/`pdftoppm`.
+- **Pendências conhecidas:** relatório soma a conta inteira (sem filtro por imóvel); PriceLabs (API de cliente,
+  US$ 1/anúncio/mês, exige Pages Function pra guardar a chave) não integrado; reserva com ajuste mantém as
+  noites originais (o CSV não informa as novas).
+- **Bug de categoria criada na hora (corrigido aqui, vale pro app todo):** `catCreate` gravava com debounce;
+  se um sync terminasse antes, o app adotava o estado do servidor e a sub nova sumia da árvore. Agora grava na
+  hora e `catsNovasRepor()` (no `onStale`) recoloca a recém-criada por até 30s.
+
 ## Mapa de arquivos
-`index.html` (shell + scripts) · `app.js` (toda a lógica/telas) · `imoveis.js` (módulo Imóveis de renda —
+`index.html` (shell + scripts) · `app.js` (toda a lógica/telas) · `temporada.js` (relatório de temporada/Airbnb, opcional por conta) · `imoveis.js` (módulo Imóveis de renda —
 script clássico carregado ANTES do `app.js`, escopo global compartilhado; `viewImoveis`, helpers `imv*`) ·
 `store.js` (persistência+sync) · `styles.css` · `vendor/supabase.js` (UMD vendorizado) ·
 `vendor/pdf.min.js` + `vendor/pdf.worker.min.js` (pdf.js, leitura de PDF na importação — extrato Mercado
