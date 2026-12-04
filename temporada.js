@@ -379,82 +379,114 @@ function tmpShareImagem(ym) {
   }, "image/png");
 }
 
-/* ---------- PDF do mês (prestação de contas completa, pra mandar aos proprietários) ----------
-   Sem lib: a folha é desenhada em canvas, página a página (A4), cada página vira um JPEG e um escritor de
-   PDF mínimo (`tmpPdfDeJpegs`) embrulha as imagens. É a mesma folha da tela — hospedagens uma a uma,
-   despesas por categoria → subcategoria → lançamento — em fundo branco, pronta pra imprimir. */
+/* ---------- PDF do mês (prestação de contas, pra mandar aos proprietários) ----------
+   UMA página A4, com cara de documento contábil: cabeçalho, quadro-resumo e tabelas com grade — sem
+   cartões, barras coloridas nem etiquetas. Sem lib: a folha é desenhada em canvas, vira um JPEG e um
+   escritor de PDF mínimo (`tmpPdfDeJpegs`) embrulha a imagem.
+   Caber em uma página é regra, não sorte: o conteúdo é montado como uma lista de linhas de altura
+   conhecida e o desenho escolhe o MAIOR corpo de letra que cabe; se nem no corpo mínimo couber, reduz o
+   detalhe das despesas (lançamento → subcategoria → categoria) e tenta de novo. */
 function tmpPdfPaginas(ym) {
-  const d = tmpData(), c = tmpCalc(ym), med = tmpMedia(ym);
-  const W = 1240, H = 1754, M = 84, K = 1.5, F = "Inter, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif";
-  const INK = "#1B1D17", SUB = "#5F6157", FRACO = "#8E8F82", POS = "#23875A", NEG = "#B8412F", HAIR = "#DDD9CC", FORTE = "#B9B4A2";
-  const pags = []; let g, y;
-  const nova = () => { const cv = document.createElement("canvas"); cv.width = W * K; cv.height = H * K; g = cv.getContext("2d"); g.scale(K, K); g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, W, H); g.textBaseline = "alphabetic"; pags.push({ cv, g }); y = M; };
-  const cabe = (h) => { if (y + h > H - M - 34) nova(); };
-  const tx = (s, x, yy, font, cor, al) => { g.font = font; g.fillStyle = cor; g.textAlign = al || "left"; g.fillText(String(s), x, yy); };
-  const corta = (s, max, font) => { s = String(s || ""); g.font = font; if (g.measureText(s).width <= max) return s; while (s.length > 1 && g.measureText(s + "…").width > max) s = s.slice(0, -1); return s + "…"; };
-  const risco = (yy, cor, w) => { g.strokeStyle = cor || HAIR; g.lineWidth = w || 1; g.beginPath(); g.moveTo(M, yy); g.lineTo(W - M, yy); g.stroke(); };
-  const R = W - M, f = (peso, px) => `${peso} ${px}px ${F}`;
-  const secao = (tit, total, nota) => { cabe(96); y += 18; tx(tit, M, y + 22, f(700, 23), INK); if (nota) { const w = g.measureText(tit).width; tx(nota, M + w + 12, y + 22, f(400, 17), FRACO); } if (total != null) tx(total, R, y + 22, f(700, 23), INK, "right"); y += 36; risco(y, FORTE, 1.5); y += 8; };
-  const cats = (lista, sinal, comCor) => lista.forEach((o) => {
-    cabe(74);
-    if (comCor) { g.fillStyle = tmpCor(o.nome); g.fillRect(M, y + 13, 11, 11); }
-    tx(o.nome, M + (comCor ? 20 : 0), y + 25, f(600, 20), INK); tx(tmpV2(o.total * sinal), R, y + 25, f(600, 20), INK, "right"); y += 36;
-    const arv = ((catTree.despesa || []).concat(catTree.receita || []).find((x) => x.nome === o.nome) || {}).subs || [], ix = (n) => { const i = arv.indexOf(n); return i < 0 ? 999 : i; };
-    Object.keys(o.subs).sort((a, b) => ix(a) - ix(b)).forEach((sb) => {
-      const txs = o.tx.filter((t) => (t.sub || "") === sb).sort((a, b) => (a.iso || "").localeCompare(b.iso || ""));
-      cabe(30); tx((sb || "Sem subcategoria") + (txs.length > 1 ? `  ·  ${txs.length} lançamentos` : ""), M + 26, y + 20, f(400, 18), INK); tx(tmpV2(o.subs[sb] * sinal), R, y + 20, f(400, 18), INK, "right"); y += 29;
-      if (txs.length <= 6) txs.forEach((t) => { cabe(25); const v = (t.tipo === "reembolso" ? -1 : 1) * Math.abs(numOr0(t.valor)) * sinal; tx(tmpDM(t.iso), M + 50, y + 17, f(400, 15.5), FRACO); tx(corta((t.desc || "") + (t.tipo === "reembolso" ? "  (reembolso)" : ""), 760, f(400, 15.5)), M + 112, y + 17, f(400, 15.5), SUB); tx(tmpV2(v), R, y + 17, f(400, 15.5), SUB, "right"); y += 24; });
-    });
-    y += 6; risco(y, HAIR); y += 4;
-  });
-  nova();
-  // cabeçalho
-  tx(d.nome || "Prestação de contas", M, y + 36, f(700, 40), INK); tx("Prestação de contas  ·  " + monthLabel(ym), M, y + 70, f(400, 22), SUB); y += 96; risco(y, FORTE, 1.5); y += 34;
-  const kw = (W - 2 * M) / 4, dl = med && tmpDelta(c.resultado, med.resultado);
-  [["Receita líquida", tmpR(c.rec), INK, ""], ["Despesas", tmpR(c.custos), INK, c.rec > 0 ? tmpPct(c.custos / c.rec) + " da receita" : ""],
-   ["Resultado", tmpRS(c.resultado), c.resultado < 0 ? NEG : POS, (c.margem != null ? "margem " + tmpPct(c.margem) : "") + (dl ? `  ·  ${dl.txt} vs. média` : "")],
-   ["Ocupação", c.ocup != null ? tmpPct(c.ocup) : "—", INK, c.noites ? `${c.noites} de ${c.dias} noites` + (c.diaria != null ? `  ·  diária ${tmpR(c.diaria)}` : "") : ""]]
-    .forEach((k, i) => { const x = M + kw * i; tx(k[0], x, y, f(500, 17), SUB); tx(k[1], x, y + 40, f(700, 32), k[2]); if (k[3]) tx(corta(k[3], kw - 14, f(400, 15)), x, y + 64, f(400, 15), FRACO); });
-  y += 96;
-  // para onde foi a receita
-  if (c.rec > 0 || c.custos > 0) {
-    const base = Math.max(c.rec, c.custos), seg = c.desp.filter((o) => o.total > 0).map((o) => ({ n: o.nome, v: o.total, cor: tmpCor(o.nome) }));
-    if (c.resultado > 0) seg.push({ n: "Resultado", v: c.resultado, cor: POS });
-    tx("Para onde foi a receita", M, y, f(600, 16), SUB); y += 12; let x = M; const larg = W - 2 * M;
-    seg.forEach((sg) => { const w = sg.v / base * larg; g.fillStyle = sg.cor; g.fillRect(x, y, Math.max(1, w - 2), 20); x += w; }); y += 46; x = M;
-    seg.forEach((sg) => { const rot = `${sg.n}  ${tmpR(sg.v)}${c.rec > 0 ? "  " + tmpPct(sg.v / c.rec) : ""}`; g.font = f(400, 15.5); const w = g.measureText(rot).width + 44; if (x + w > R + 20) { x = M; y += 26; } g.fillStyle = sg.cor; g.fillRect(x, y - 11, 11, 11); tx(rot, x + 18, y, f(400, 15.5), SUB); x += w; });
-    y += 18;
-  }
-  // hospedagens
-  if (c.est.length) {
-    secao("Hospedagens");
-    const col = { h: M, ci: 452, co: 548, n: 700, b: 866, t: 1012, l: R }, cab = (s, x, al) => tx(s, x, y + 16, f(600, 13.5), FRACO, al);
-    cab("HÓSPEDE", col.h); cab("CHECK-IN", col.ci); cab("CHECK-OUT", col.co); cab("NOITES NO MÊS", col.n, "right"); cab("PAGO PELO HÓSPEDE", col.b, "right"); cab("TAXA DO AIRBNB", col.t, "right"); cab("RECEITA LÍQUIDA", col.l, "right"); y += 26; risco(y, HAIR); y += 2;
-    const lin = (e) => {
-      cabe(34); const r = e.r, fora = e.k === "fora", pend = e.k === "pend" || fora, cor = pend ? FRACO : INK, obs = e.k === "ajuste" ? "  (ajuste)" : e.cancel ? "  (cancelada)" : fora ? `  (${r.pago ? "paga" : "a receber"} em ${MES3[+e.d.slice(5, 7) - 1].toLowerCase()})` : pend ? `  (a receber ${tmpDM(e.d)})` : "";
-      tx(corta((r.h || "—") + obs, 350, f(400, 18)), col.h, y + 22, f(400, 18), cor); tx(tmpDM(r.i), col.ci, y + 22, f(400, 18), cor); tx(tmpDM(r.f), col.co, y + 22, f(400, 18), cor);
-      tx(tmpNoiTxt(e), col.n, y + 22, f(400, 18), cor, "right"); tx(fora ? "—" : tmpV2(e.bruto), col.b, y + 22, f(400, 18), cor, "right"); tx(fora ? "—" : tmpV2(-e.taxa), col.t, y + 22, f(400, 18), cor, "right"); tx(fora ? "—" : tmpV2(e.liq), col.l, y + 22, f(600, 18), cor, "right");
-      y += 32; risco(y, HAIR);
+  const d = tmpData(), c = tmpCalc(ym);
+  const W = 1240, H = 1754, M = 72, K = 2, LW = W - 2 * M, R = W - M;
+  const SANS = "'Helvetica Neue', Helvetica, Arial, sans-serif", SERIF = "Georgia, 'Times New Roman', serif";
+  const INK = "#111111", SUB = "#444444", FRACO = "#777777", GRADE = "#BDBDBD", BORDA = "#333333", CINZA = "#EFEFEF";
+  const cv = document.createElement("canvas"); cv.width = W * K; cv.height = H * K;
+  const g = cv.getContext("2d"); g.scale(K, K); g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, W, H); g.textBaseline = "alphabetic";
+  const tx = (s, x, y, font, cor, al) => { g.font = font; g.fillStyle = cor || INK; g.textAlign = al || "left"; g.fillText(String(s), x, y); };
+  const corta = (s, max, font) => { s = String(s == null ? "" : s); g.font = font; if (g.measureText(s).width <= max) return s; while (s.length > 1 && g.measureText(s + "…").width > max) s = s.slice(0, -1); return s + "…"; };
+  const reta = (x1, y1, x2, y2, cor, w) => { g.strokeStyle = cor; g.lineWidth = w || 1; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+  const mesNum = `${ym.slice(5, 7)}/${ym.slice(0, 4)}`, hoje = TODAY_ISO.split("-").reverse().join("/");
+  const v2 = (v) => (numOr0(v) < 0 ? "-" : "") + fmtNum(v); // valores sem "R$" dentro das tabelas (a unidade vai no cabeçalho)
+
+  /* conteúdo como lista de linhas: { h: altura em unidades, f(y, u) } — `u` = altura de uma linha de tabela */
+  function montar(det) {
+    const L = [], add = (h, f) => L.push({ h, f }), esp = (h) => add(h, null);
+    // tabela com grade: cols = [{w, al}], linha = { cel: [...], tipo: "cab" | "tot" | "grupo" | undefined, fraco }
+    const tabela = (cols, linhas, x0) => {
+      const X = [x0 == null ? M : x0]; cols.forEach((cl) => X.push(X[X.length - 1] + cl.w)); const xf = X[X.length - 1], xi = X[0];
+      linhas.forEach((ln, i) => add(1, (y, u) => {
+        const fs = u * 0.55, forte = ln.tipo === "cab" || ln.tipo === "tot" || ln.tipo === "grupo";
+        if (ln.tipo === "cab" || ln.tipo === "grupo") { g.fillStyle = CINZA; g.fillRect(xi, y, xf - xi, u); }
+        ln.cel.forEach((t, k) => { if (t === "" || t == null) return; const cl = cols[k], font = `${forte ? 700 : 400} ${ln.tipo === "cab" ? fs * 0.86 : fs}px ${SANS}`, pad = u * 0.3, larg = (ln.span && k === 0 ? xf - xi - cols[cols.length - 1].w : cl.w) - 2 * pad;
+          const s = corta(t, larg, font), al = ln.tipo === "cab" && cl.al === "right" ? "right" : cl.al || "left";
+          tx(s, al === "right" ? X[k + 1] - pad : al === "center" ? (X[k] + X[k + 1]) / 2 : X[k] + pad, y + u * 0.69, font, ln.fraco ? FRACO : INK, al); });
+        reta(xi, y + u, xf, y + u, ln.tipo === "cab" || linhas[i + 1] && linhas[i + 1].tipo === "tot" ? BORDA : GRADE, 1);
+        (ln.span ? [X[0], X[X.length - 2], xf] : X).forEach((x) => reta(x, y, x, y + u, GRADE, 1));
+        if (i === 0) reta(xi, y, xf, y, BORDA, 1.2);
+        if (i === linhas.length - 1) reta(xi, y + u, xf, y + u, BORDA, 1.2);
+        reta(xi, y, xi, y + u, BORDA, 1.2); reta(xf, y, xf, y + u, BORDA, 1.2);
+      }));
     };
-    c.est.forEach(lin);
-    cabe(40); risco(y, FORTE, 1.5); tx("Recebido no mês", col.h, y + 26, f(700, 18), INK); tx(c.est.reduce((s, e) => s + e.nm, 0) || "", col.n, y + 26, f(700, 18), INK, "right"); tx(tmpV2(c.brutoAb), col.b, y + 26, f(700, 18), INK, "right"); tx(tmpV2(-c.taxaAb), col.t, y + 26, f(700, 18), INK, "right"); tx(tmpV2(c.recAb), col.l, y + 26, f(700, 18), INK, "right"); y += 38;
-    if (c.aReceber > 0.005) { cabe(30); tx("Ainda a receber neste mês", col.h, y + 18, f(400, 18), FRACO); tx(tmpV2(c.aReceber), col.l, y + 18, f(600, 18), FRACO, "right"); y += 30; }
-    cabe(30); tx(`Ocupação: noites dormidas em ${monthLabel(ym)}, mesmo quando pagas em outro mês. Valores: no mês em que o Airbnb pagou.`, col.h, y + 16, f(400, 14.5), FRACO); y += 28;
+    const titulo = (t) => { esp(0.75); add(1.05, (y, u) => tx(t, M, y + u * 0.72, `700 ${u * 0.6}px ${SANS}`, INK)); };
+    // cabeçalho
+    add(2.1, (y, u) => { tx((d.nome || "Imóvel").toUpperCase(), M, y + u * 1.25, `700 ${u * 1.15}px ${SERIF}`, INK);
+      tx("PRESTAÇÃO DE CONTAS", R, y + u * 0.75, `700 ${u * 0.56}px ${SANS}`, INK, "right"); tx(`Competência ${mesNum}`, R, y + u * 1.5, `400 ${u * 0.56}px ${SANS}`, SUB, "right"); });
+    add(0.5, (y) => { reta(M, y + 2, R, y + 2, BORDA, 2); reta(M, y + 7, R, y + 7, BORDA, 0.8); });
+    esp(0.5);
+    // quadro-resumo: 5 células
+    add(2.2, (y, u) => {
+      const cel = [["Receita líquida (R$)", fmtNum(c.rec)], ["Despesas (R$)", fmtNum(c.custos)], ["Resultado (R$)", v2(c.resultado)], ["Ocupação", c.ocup != null ? `${tmpPct(c.ocup)}  (${c.noites}/${c.dias} noites)` : "—"], ["Diária média (R$)", c.diaria != null ? fmtNum(c.diaria) : "—"]];
+      const w = LW / cel.length; g.strokeStyle = BORDA; g.lineWidth = 1.2; g.strokeRect(M, y, LW, u * 2.2);
+      cel.forEach((k, i) => { const x = M + w * i; if (i) reta(x, y, x, y + u * 2.2, GRADE, 1); tx(k[0], x + u * 0.35, y + u * 0.78, `400 ${u * 0.47}px ${SANS}`, SUB); tx(corta(k[1], w - u * 0.6, `700 ${u * 0.74}px ${SANS}`), x + u * 0.35, y + u * 1.75, `700 ${u * 0.74}px ${SANS}`, INK); });
+    });
+    // 1. hospedagens
+    let n = 1;
+    if (c.est.length) {
+      titulo(`${n++}. Hospedagens`);
+      const cols = [{ w: 0.30 }, { w: 0.085, al: "center" }, { w: 0.085, al: "center" }, { w: 0.08, al: "center" }, { w: 0.10, al: "center" }, { w: 0.125, al: "right" }, { w: 0.105, al: "right" }, { w: 0.12, al: "right" }].map((x) => ({ w: x.w * LW, al: x.al }));
+      const lin = [{ tipo: "cab", cel: ["Hóspede", "Check-in", "Check-out", "Canal", "Noites no mês", "Pago p/ hóspede", "Taxa Airbnb", "Líquido (R$)"] }];
+      c.est.forEach((e) => { const r = e.r, fora = e.k === "fora", obs = e.k === "ajuste" ? " (ajuste)" : e.cancel ? " (cancelada)" : fora ? ` (${r.pago ? "paga" : "a receber"} em ${MES3[+e.d.slice(5, 7) - 1].toLowerCase()})` : e.k === "pend" ? ` (a receber ${tmpDM(e.d)})` : "";
+        lin.push({ fraco: fora || e.k === "pend", cel: [(r.h || "—") + obs, tmpDM(r.i), tmpDM(r.f), "Airbnb", tmpNoiTxt(e), fora ? "—" : v2(e.bruto), fora ? "—" : v2(-e.taxa), fora ? "—" : v2(e.liq)] }); });
+      lin.push({ tipo: "tot", cel: ["Total recebido no mês", "", "", "", String(c.noites || ""), v2(c.brutoAb), v2(-c.taxaAb), v2(c.recAb)] });
+      if (c.aReceber > 0.005) lin.push({ fraco: true, cel: ["A receber neste mês", "", "", "", "", "", "", v2(c.aReceber)] });
+      tabela(cols, lin);
+    }
+    // lançamentos por categoria (receitas avulsas, despesas, fora do resultado) — mesma tabela, detalhe conforme `det`
+    const colsL = [{ w: 0.27 * LW }, { w: 0.47 * LW }, { w: 0.10 * LW, al: "center" }, { w: 0.16 * LW, al: "right" }];
+    const lancs = (listas, total, rotTotal) => {
+      const lin = [{ tipo: "cab", cel: [det ? "Categoria / subcategoria" : "Categoria", det === 2 ? "Descrição" : "", det === 2 ? "Data" : "", "Valor (R$)"] }];
+      listas.forEach(([cats, sinal]) => cats.forEach((o) => {
+        lin.push({ tipo: det ? "grupo" : undefined, span: true, cel: [o.nome, "", "", v2(o.total * sinal)] });
+        if (!det) return;
+        const arv = ((catTree.despesa || []).concat(catTree.receita || []).find((x) => x.nome === o.nome) || {}).subs || [], ix = (s) => { const i = arv.indexOf(s); return i < 0 ? 999 : i; };
+        Object.keys(o.subs).sort((a, b) => ix(a) - ix(b)).forEach((sb) => {
+          const txs = o.tx.filter((t) => (t.sub || "") === sb).sort((a, b) => (a.iso || "").localeCompare(b.iso || "")), nome = "   " + (sb || "Sem subcategoria");
+          if (det === 2 && txs.length <= 5) txs.forEach((t, k) => lin.push({ cel: [k ? "" : nome, (t.desc || "") + (t.tipo === "reembolso" ? " (reembolso)" : ""), tmpDM(t.iso), v2((t.tipo === "reembolso" ? -1 : 1) * Math.abs(numOr0(t.valor)) * sinal)] }));
+          else lin.push({ cel: [nome, txs.length > 1 ? `${txs.length} lançamentos` : (det === 2 && txs[0] ? txs[0].desc || "" : ""), det === 2 && txs.length === 1 ? tmpDM(txs[0].iso) : "", v2(o.subs[sb] * sinal)] });
+        });
+      }));
+      if (rotTotal) lin.push({ tipo: "tot", span: true, cel: [rotTotal, "", "", v2(total)] });
+      tabela(colsL, lin);
+    };
+    if (c.recCats.length) { titulo(`${n++}. ${c.est.length ? "Outras receitas" : "Receitas"}`); lancs([[c.recCats, 1]], c.outras, "Total"); }
+    titulo(`${n++}. Despesas e manutenções`);
+    if (c.desp.length) lancs([[c.desp, -1]], -c.custos, "Total de despesas"); else add(1, (y, u) => tx("Nenhuma despesa lançada no mês.", M, y + u * 0.7, `400 ${u * 0.55}px ${SANS}`, SUB));
+    // resumo + divisão, lado a lado
+    titulo(`${n++}. Resultado do mês`);
+    const esq = [{ cel: ["Receita de hospedagens", v2(c.recAb)] }, { cel: ["Outras receitas", v2(c.outras)] }, { cel: ["(−) Despesas e manutenções", v2(-c.custos)] }, { tipo: "tot", cel: ["Resultado do mês", v2(c.resultado)] }];
+    const dir = d.socios.length ? [{ tipo: "cab", cel: ["Divisão do resultado", "Part.", "Valor (R$)"] }].concat(d.socios.map((s) => ({ cel: [s.nome || "—", `${numOr0(s.pct)}%`, v2(c.resultado * numOr0(s.pct) / 100)] }))) : [];
+    const wE = d.socios.length ? LW * 0.47 : LW * 0.55, ini = L.length;
+    tabela([{ w: wE * 0.66 }, { w: wE * 0.34, al: "right" }], esq);
+    if (dir.length) { const fim = L.length, wD = LW * 0.47, x0 = R - wD, base = L.slice(ini, fim); // a tabela da direita é desenhada nas mesmas linhas da esquerda
+      const tmp = L.length; tabela([{ w: wD * 0.5 }, { w: wD * 0.2, al: "center" }, { w: wD * 0.3, al: "right" }], dir, x0); const extra = L.splice(tmp);
+      extra.forEach((ln, i) => { if (base[i]) { const f0 = base[i].f; base[i].f = (y, u) => { f0(y, u); ln.f(y, u); }; } else L.push(ln); }); }
+    if (c.foraEntra.length || c.foraSai.length) { titulo(`${n++}. Fora do resultado (aportes, investimento no imóvel, retiradas)`); lancs([[c.foraEntra, 1], [c.foraSai, -1]], 0, null); }
+    // observações
+    esp(0.7);
+    const obs = [`Ocupação e diária média consideram as noites dormidas em ${mesNum}; os valores entram no mês em que o Airbnb fez o repasse.`];
+    const ar = tmpReceber(); if (ar.n) obs.push(`Reservas já confirmadas a receber do Airbnb: R$ ${fmtNum(ar.total)} (${ar.n} ${ar.n === 1 ? "reserva" : "reservas"}).`);
+    obs.forEach((t) => add(0.8, (y, u) => tx(corta(t, LW, `400 ${u * 0.48}px ${SANS}`), M, y + u * 0.6, `400 ${u * 0.48}px ${SANS}`, SUB)));
+    return L;
   }
-  if (c.recCats.length) { secao(c.est.length ? "Outras receitas" : "Receitas", tmpV2(c.outras)); cats(c.recCats, 1, false); }
-  secao("Despesas e manutenções", tmpV2(-c.custos));
-  if (c.desp.length) cats(c.desp, -1, true); else { tx("Nenhuma despesa lançada neste mês.", M, y + 22, f(400, 17), FRACO); y += 36; }
-  // fechamento
-  cabe(170); y += 18; g.fillStyle = "#F4F1E7"; g.fillRect(M, y, W - 2 * M, 136);
-  tx("Receita líquida", M + 22, y + 36, f(400, 19), SUB); tx(tmpV2(c.rec), R - 22, y + 36, f(500, 19), INK, "right");
-  tx("Despesas", M + 22, y + 66, f(400, 19), SUB); tx(tmpV2(-c.custos), R - 22, y + 66, f(500, 19), INK, "right");
-  g.strokeStyle = FORTE; g.lineWidth = 1.5; g.beginPath(); g.moveTo(M + 22, y + 82); g.lineTo(R - 22, y + 82); g.stroke();
-  tx("Resultado do mês" + (c.margem != null ? `   margem ${tmpPct(c.margem)}` : ""), M + 22, y + 116, f(700, 22), INK); tx(tmpV2(c.resultado), R - 22, y + 116, f(700, 26), c.resultado < 0 ? NEG : POS, "right"); y += 150;
-  if (c.foraEntra.length || c.foraSai.length) { secao("Fora do resultado do mês", null, "aportes, investimento no imóvel, retiradas"); cats(c.foraEntra, 1, false); cats(c.foraSai, -1, false); }
-  if (d.socios.length) { secao("Divisão do resultado"); d.socios.forEach((s) => { cabe(32); tx(`${s.nome || "—"}  (${numOr0(s.pct)}%)`, M, y + 22, f(400, 19), INK); tx(tmpV2(c.resultado * numOr0(s.pct) / 100), R, y + 22, f(600, 19), INK, "right"); y += 32; }); }
-  const ar = tmpReceber(); if (ar.n) { cabe(60); y += 22; tx(`A receber do Airbnb: ${tmpV2(ar.total)} em ${ar.n} ${ar.n === 1 ? "reserva já confirmada" : "reservas já confirmadas"}.`, M, y + 18, f(400, 17), SUB); y += 30; }
-  pags.forEach((p, i) => { g = p.g; risco(H - M + 4, HAIR); tx(`${d.nome ? d.nome + "  ·  " : ""}${monthLabel(ym)}`, M, H - M + 30, f(400, 14), FRACO); tx(`Gerado em ${TODAY_ISO.split("-").reverse().join("/")}  ·  página ${i + 1} de ${pags.length}`, R, H - M + 30, f(400, 14), FRACO, "right"); });
-  return pags.map((p) => p.cv);
+  // escolhe detalhe e corpo: maior `u` que cabe (teto 31 ≈ corpo 8pt; piso 22 ≈ corpo 6pt), reduzindo o detalhe se preciso
+  const topo = M, rodape = 46, disp = H - topo - M - rodape;
+  let L, u;
+  for (const det of [2, 1, 0]) { L = montar(det); const tot = L.reduce((s, l) => s + l.h, 0); u = Math.min(31, disp / tot); if (u >= 22 || det === 0) break; }
+  let y = topo; L.forEach((l) => { if (l.f) l.f(y, u); y += l.h * u; });
+  reta(M, H - M - 18, R, H - M - 18, GRADE, 1);
+  tx(`${d.nome ? d.nome + " · " : ""}Prestação de contas ${mesNum}`, M, H - M + 4, `400 14px ${SANS}`, FRACO); tx(`Emitido em ${hoje}`, R, H - M + 4, `400 14px ${SANS}`, FRACO, "right");
+  return [cv];
 }
 // escritor de PDF mínimo: uma página A4 por JPEG. `jpegs` = [{ bytes: Uint8Array, w, h }]
 function tmpPdfDeJpegs(jpegs) {
@@ -476,7 +508,7 @@ function tmpPdfDeJpegs(jpegs) {
   return new Blob(partes, { type: "application/pdf" });
 }
 function tmpPdfBlob(ym) {
-  return tmpPdfDeJpegs(tmpPdfPaginas(ym).map((cv) => { const b = atob(cv.toDataURL("image/jpeg", 0.92).split(",")[1]), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return { bytes: u, w: cv.width, h: cv.height }; }));
+  return tmpPdfDeJpegs(tmpPdfPaginas(ym).map((cv) => { const b = atob(cv.toDataURL("image/jpeg", 0.9).split(",")[1]), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return { bytes: u, w: cv.width, h: cv.height }; }));
 }
 async function tmpSharePdf(ym) {
   let blob; try { blob = tmpPdfBlob(ym); } catch (e) { tmpMsg("Não consegui gerar o PDF"); mclog("temporada: erro no PDF", { msg: String(e && e.message) }); return; }
