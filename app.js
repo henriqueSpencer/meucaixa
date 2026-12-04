@@ -2919,7 +2919,11 @@ function navOrder() {
   });
   return o;
 }
-function navHidden() { return ((state.prefs && state.prefs.navHidden) || []).filter((k) => k !== "config" && NAV_PADRAO.includes(k)); }
+// "Transações" vem escondida em TODA conta (pedido do usuário, 04/12/2026: "bem inútil por enquanto") — a tela
+// continua existindo e volta ao menu pelo olho em Configurações. Quem já mexeu no menu tem a lista gravada em
+// prefs e ela manda; o padrão só vale enquanto `prefs.navHidden` não existe.
+const NAV_OCULTO_PADRAO = ["transacoes"];
+function navHidden() { const p = state.prefs && state.prefs.navHidden; return (Array.isArray(p) ? p : NAV_OCULTO_PADRAO).filter((k) => k !== "config" && NAV_PADRAO.includes(k)); }
 function navDisponivel(k) { return k === "imoveis" ? imvEnabled() : k === "temporada" ? tmpEnabled() : k === "admin" ? !!state.isAdmin : true; }
 function navApply() {
   const nav = document.querySelector(".nav"); if (!nav) return;

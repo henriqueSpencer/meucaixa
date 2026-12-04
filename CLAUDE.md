@@ -96,7 +96,9 @@ Frontend estático no **Cloudflare Pages** (CDN, sem cold start) falando **diret
   `navHidden`, `navApply` chamado em todo `renderViewInner`, editor `navEditorHTML` no card "Menu lateral" das
   Configurações com ▲▼ e olho): reordena os botões `.nav-i` no DOM (só quando a ordem muda) e esconde os
   marcados. Esconder tira só o botão — a tela segue acessível por atalho e nenhum dado muda. "Configurações"
-  nunca esconde; abas de módulo (Imóveis/Relatório/Admin) dependem de `navDisponivel`. Sem prefs, nada muda.
+  nunca esconde; abas de módulo (Imóveis/Relatório/Admin) dependem de `navDisponivel`. **"Transações" vem
+  escondida por padrão em toda conta** (`NAV_OCULTO_PADRAO`, pedido do usuário) enquanto `prefs.navHidden` não
+  existir; quem mexer no olho passa a ter a própria lista gravada. A ordem padrão não muda sem prefs.
 - **Configurações (`viewConfig`)**: perfil (nome editável via `Store.updateName`→`user_metadata.full_name`;
   e-mail read-only), segurança (alterar senha, reusa `data-setpass`), seus dados (resumo + `exportBackup`
   = download JSON do `currentModel`), aparência (tema segue o sistema), sessão (sair) + versão (`APP_VERSION`).
