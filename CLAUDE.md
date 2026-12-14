@@ -1,6 +1,6 @@
 # MeuCaixa — instruções para o Claude
 
-App de **controle financeiro pessoal** (single-user). SPA em **HTML/CSS/JS puro, sem build**.
+App de **controle financeiro pessoal**, multiusuário (cada login vê só os próprios dados; usuários reais: Henrique, a mãe dele e a conta do Airbnb). SPA em **HTML/CSS/JS puro, sem build**.
 No ar em **https://meucaixa.pages.dev**. Repo **público** `henriqueSpencer/meucaixa`.
 
 ## Como rodar local
@@ -201,8 +201,8 @@ Frontend estático no **Cloudflare Pages** (CDN, sem cold start) falando **diret
   `.fin-root.nav-open`), aberta pelo botão **"Mais"** (`data-nav-toggle`) e fechada pelo **backdrop**
   (`data-nav-close`) ou ao clicar qualquer aba — mantém TODAS as abas + patrimônio + usuário/sair; (2) a
   **barra inferior `.mnav`** (fixa, fundo `var(--sidebar)`, brass no ativo, com `safe-area-inset` pro
-  notch): **Início**(dashboard) · **Transações** · **FAB ＋**(`data-action=open-modal`, elevado) ·
-  **Contas** · **Mais**. Markup estático no `index.html` **dentro de `.fin-root`**. Como a navegação é por
+  notch): **Início**(dashboard) · **Contas** · **FAB ＋**(`data-action=open-modal`, elevado) ·
+  **Categorias** · **Mais**. Esses botões também somem se a aba estiver escondida no menu (`navApply`). Markup estático no `index.html` **dentro de `.fin-root`**. Como a navegação é por
   **delegação `[data-tab]`** (o handler em `app.js` + o toggle `.on` em `renderView`), os botões da barra
   funcionam **sem lógica nova**; o `renderView` só acende `.mnav-more.on` p/ abas fora da barra e espelha o
   badge de conciliação em `#mnav-badge`. Fora da barra, os grids empilham (`.kpi-row` 2 col, `.grid-2/2b`
@@ -778,6 +778,10 @@ referência). `naoRec` é resto da 1ª versão (recorrente × não recorrente), 
   no piso, reduz o detalhe (lançamento → sub → categoria).
 - **Testar:** jsdom como o resto (stub do Store + `applyModel`); canvas/PDF só no **Chrome headless** — gerar o
   blob, despejar em base64 num `<pre>` (`--dump-dom`) e conferir com `pdfinfo`/`pdftoppm`.
+- **Conta em produção**: login `airbnb@meucaixa.pages.dev` (conta dedicada do imóvel; extrato = Mercado Pago de
+  terceiro). ⚠️ Os PDFs de extrato do Mercado Pago têm o **mesmo nome de arquivo** pra qualquer conta — importar o
+  do Airbnb na conta pessoal faz tudo parecer "não lançado" (aconteceu em 14/12/2026). Confira o titular no
+  cabeçalho antes de suspeitar de perda de dados.
 - **Pendências conhecidas:** relatório soma a conta inteira (sem filtro por imóvel); PriceLabs (API de cliente,
   US$ 1/anúncio/mês, exige Pages Function pra guardar a chave) não integrado; reserva com ajuste mantém as
   noites originais (o CSV não informa as novas).
