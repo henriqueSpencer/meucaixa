@@ -55,6 +55,28 @@ html,body{margin:0;padding:0;background:#F1EEE4}
 .avatar{width:32px;height:32px;border-radius:9px;background:#2C2C1F;color:#E3C77E;display:grid;place-items:center;font-weight:700;font-size:13px}
 .u-name{font-size:13px;color:#E6E3D8;font-weight:600}
 .u-sub{font-size:11px;color:#7A7B6E}
+.side-user{position:relative;gap:4px}
+.ua-btn{display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:left;padding:5px 6px;margin:-5px -6px;border-radius:10px}
+.ua-btn:hover,.ua-btn[aria-expanded="true"]{background:#26261B}
+.ua-txt{display:flex;flex-direction:column;min-width:0;flex:1}
+.ua-txt .u-name,.ua-txt .u-sub,.ua-row .u-name,.ua-row .u-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ua-chev{color:#7A7B6E;flex-shrink:0}
+.ua-menu{position:absolute;left:-4px;right:-4px;bottom:calc(100% + 10px);z-index:80;background:#26261B;border:1px solid #3A3A2A;border-radius:13px;padding:8px;box-shadow:0 14px 34px rgba(0,0,0,.45)}
+.ua-h{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#7A7B6E;padding:4px 6px 6px}
+.ua-item{display:flex;align-items:center;gap:2px}
+.ua-row{display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:left;padding:7px 6px;border-radius:9px}
+.ua-row:hover{background:#31311F}
+.ua-row.atual{cursor:default}
+.ua-row.atual:hover{background:none}
+.ua-row .ua-txt{flex:1}
+.ua-check{color:#E3C77E;flex-shrink:0;display:grid}
+.ua-rm{color:#7A7B6E;padding:6px;border-radius:8px;display:grid;flex-shrink:0}
+.ua-rm:hover{color:#E6E3D8;background:#31311F}
+.ua-add{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 6px;border-radius:9px;font-size:13px;color:#C7CBBE;margin-top:2px;border-top:1px solid #3A3A2A;border-top-left-radius:0;border-top-right-radius:0;padding-top:10px}
+.ua-add:hover{color:#fff}
+.ua-add .ua-plus{width:32px;height:32px;border-radius:9px;border:1px dashed #5A5A45;display:grid;place-items:center;flex-shrink:0}
+.ua-note{font-size:11px;line-height:1.45;color:#7A7B6E;padding:6px 6px 2px}
+.avatar.c1{background:#1F3A36;color:#7FD1BE}.avatar.c2{background:#2E2A44;color:#B6A6F2}.avatar.c3{background:#43261F;color:#F0A58C}.avatar.c4{background:#1F3144;color:#8FC1F0}
 .side-signout{margin-left:auto;color:#7A7B6E;padding:6px;border-radius:8px;display:grid;place-items:center}
 .side-signout:hover{color:#E6E3D8;background:#2C2C1F}
 

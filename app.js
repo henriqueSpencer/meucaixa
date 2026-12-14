@@ -5183,7 +5183,9 @@ async function init() {
   document.addEventListener("submit", (e) => {
     if (e.target.closest("[data-auth-form]")) { e.preventDefault(); submitAuth(); return; }
     if (e.target.closest("[data-setpass-form]")) { e.preventDefault(); submitSetPass(); return; }
+    if (e.target.closest("[data-ua-form]")) { e.preventDefault(); submitUaAdd(); return; }
   });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && uaAberto()) uaMenu(false); });
   document.addEventListener("click", (e) => {
     if (e.target.closest("[data-landing-signup]")) { e.preventDefault(); _authState = { view: "signin", mode: "signup", email: "", msg: "" }; renderAuth(); return; }
     if (e.target.closest("[data-landing-login]")) { e.preventDefault(); _authState = { view: "signin", mode: "login", email: "", msg: "" }; renderAuth(); return; }
@@ -5191,6 +5193,13 @@ async function init() {
     if (e.target.closest("[data-auth-google]")) { e.preventDefault(); loginGoogle(); return; }
     if (e.target.closest("[data-auth-toggle]")) { e.preventDefault(); const em = document.querySelector("[data-auth-email]"); _authState = { view: "signin", mode: _authState.mode === "signup" ? "login" : "signup", email: em ? em.value.trim() : _authState.email, msg: "" }; renderAuth(); return; }
     if (e.target.closest("[data-auth-back]")) { _authState = { view: "signin", mode: "login", email: _authState.email, msg: "" }; renderAuth(); return; }
+    { const uaT = e.target.closest("[data-ua-toggle]"), uaIn = e.target.closest("#ua-menu");
+      if (uaT) { e.preventDefault(); uaMenu(!uaAberto()); return; }
+      if (!uaIn && uaAberto()) uaMenu(false);
+      const sw = e.target.closest("[data-ua-switch]"); if (sw) { e.preventDefault(); uaTrocar(sw.dataset.uaSwitch); return; }
+      const rm = e.target.closest("[data-ua-rm]"); if (rm) { e.preventDefault(); uaRemover(rm.dataset.uaRm); return; }
+      if (e.target.closest("[data-ua-add]")) { e.preventDefault(); uaMenu(false); openUaAdd(""); return; }
+      if (e.target.closest("[data-ua-cancel]")) { e.preventDefault(); hideAuth(); return; } }
     if (e.target.closest("[data-setpass]")) { e.preventDefault(); openSetPass(); return; }
     if (e.target.closest("[data-setpass-cancel]")) { e.preventDefault(); hideAuth(); return; }
     if (e.target.closest("[data-signout]")) { if (window.Store) Store.signOut().then(() => location.reload()).catch(() => location.reload()); return; }
@@ -5231,12 +5240,103 @@ function updateSidebarUser() {
   const u = window.Store && Store.user; if (!u) return;
   const meta = u.user_metadata || {};
   const nome = meta.full_name || meta.name || (u.email ? u.email.split("@")[0] : "Você");
-  const nameEl = document.querySelector(".side-user .u-name");
-  const subEl = document.querySelector(".side-user .u-sub");
-  const avEl = document.querySelector(".side-user .avatar");
+  const nameEl = document.querySelector(".ua-btn .u-name");
+  const subEl = document.querySelector(".ua-btn .u-sub");
+  const avEl = document.querySelector(".ua-btn .avatar");
   if (nameEl) nameEl.textContent = nome;
   if (subEl) subEl.textContent = u.email || "conta pessoal";
-  if (avEl) avEl.textContent = (nome.trim()[0] || "?").toUpperCase();
+  if (avEl) {
+    avEl.textContent = (nome.trim()[0] || "?").toUpperCase();
+    // com mais de uma conta no aparelho, cada uma tem a sua cor — pra bater o olho e saber onde está
+    const cs = uaContas(), eu = cs.find((c) => c.atual);
+    avEl.className = "avatar" + (cs.length > 1 && eu ? uaCor(eu.pos) : "");
+  }
+}
+
+// ---------------------------------------------------------------- contas neste aparelho (trocar sem senha)
+// O clique no usuário da barra lateral abre a lista de contas guardadas NESTE navegador; trocar é um
+// clique (a página recarrega já na outra conta). Cada conta segue isolada — nada de uma entra nos
+// números da outra. A sessão fica no Store (`Store.contas/contaTrocar/contaAdicionar/contaRemover`).
+function uaContas() { try { return (window.Store && Store.contas) ? Store.contas() : []; } catch (e) { return []; } }
+function uaCor(pos) { return pos > 0 ? " c" + (((pos - 1) % 4) + 1) : ""; }
+function uaNome(c) { return c.nome || (c.email ? c.email.split("@")[0] : "Conta"); }
+function uaAberto() { const m = document.getElementById("ua-menu"); return !!m && !m.hidden; }
+function uaMenuHTML() {
+  const cs = uaContas();
+  const rows = cs.map((c) => {
+    const nome = uaNome(c);
+    const corpo = `<span class="avatar${uaCor(c.pos)}">${_esc((nome.trim()[0] || "?").toUpperCase())}</span>
+      <span class="ua-txt"><span class="u-name">${_esc(nome)}</span><span class="u-sub">${_esc(c.atual ? c.email : (c.expirada ? "pede a senha de novo" : c.email))}</span></span>`;
+    return c.atual
+      ? `<div class="ua-item"><div class="ua-row atual">${corpo}<span class="ua-check" title="Conta em uso">${ic("check", 16)}</span></div></div>`
+      : `<div class="ua-item"><button class="ua-row" data-ua-switch="${attr(c.id)}" title="Entrar em ${attr(nome)}">${corpo}</button>
+          <button class="ua-rm" data-ua-rm="${attr(c.id)}" title="Tirar esta conta deste aparelho">${ic("x", 14)}</button></div>`;
+  }).join("");
+  return `<div class="ua-h">Contas neste aparelho</div>${rows}
+    <button class="ua-add" data-ua-add><span class="ua-plus">${ic("plus", 15)}</span>Adicionar outra conta</button>
+    ${cs.length > 1 ? "" : `<div class="ua-note">Vincule outra conta (ex.: a do Airbnb) e troque com um clique, sem digitar a senha. Os dados de cada uma ficam separados.</div>`}`;
+}
+function uaMenu(abrir) {
+  const m = document.getElementById("ua-menu"), b = document.querySelector("[data-ua-toggle]"); if (!m) return;
+  m.hidden = !abrir; if (abrir) m.innerHTML = uaMenuHTML();
+  if (b) b.setAttribute("aria-expanded", abrir ? "true" : "false");
+}
+function uaAviso(titulo, texto, erro) {
+  const g = document.getElementById("auth-gate"); if (!g) return;
+  g.innerHTML = `<div class="auth-overlay"><div class="auth-card"><div class="${erro ? "auth-ic err" : "auth-brand"}">${ic(erro ? "x" : "wallet", 28)}</div><h2>${_esc(titulo)}</h2><p>${_esc(texto)}</p>${erro ? `<button class="auth-btn" data-ua-cancel>Voltar</button>` : `<div class="auth-spin"></div>`}</div></div>`;
+}
+let _uaTrocando = false;
+async function uaTrocar(uid) {
+  if (_uaTrocando) return;
+  const c = uaContas().find((x) => x.id === uid); if (!c) return;
+  uaMenu(false);
+  if (c.expirada) { openUaAdd(c.email, "A sessão dessa conta expirou neste aparelho — digite a senha mais uma vez."); return; }
+  if ((state.imported || state.assetRecon || state.modal) && !confirm("Há uma edição em andamento (conciliação ou lançamento aberto) que ainda não foi salva. Trocar de conta agora descarta essa edição. Trocar mesmo assim?")) return;
+  _uaTrocando = true;
+  document.querySelector(".fin-root").classList.remove("nav-open");
+  uaAviso("Entrando em " + uaNome(c) + "…", "Salvando o que estava pendente e carregando a outra conta.");
+  // grava já o que estiver no debounce: o cache local da conta que sai é descartado na troca
+  try { clearTimeout(_saveT); if (_bootDone) await Store.saveSnapshot(currentModel()); } catch (e) {}
+  let r; try { r = await Store.contaTrocar(uid); } catch (e) { r = { error: "offline" }; }
+  if (r && r.ok) { location.reload(); return; }
+  _uaTrocando = false;
+  if (r && r.error === "expirada") { openUaAdd(c.email, "A sessão dessa conta expirou neste aparelho — digite a senha mais uma vez."); return; }
+  if (r && r.error === "pendente") { uaAviso("Ainda não deu pra trocar", "Há alterações desta conta que ainda não subiram para a nuvem. Espere alguns segundos (ou confira a conexão) e tente de novo — assim nada se perde.", true); return; }
+  uaAviso("Sem conexão", "Trocar de conta precisa de internet. Confira a conexão e tente de novo.", true);
+}
+async function uaRemover(uid) {
+  const c = uaContas().find((x) => x.id === uid); if (!c) return;
+  if (!confirm("Tirar " + uaNome(c) + " deste aparelho? Os dados da conta continuam intactos; para voltar a entrar nela aqui será preciso a senha.")) return;
+  try { await Store.contaRemover(uid); } catch (e) {}
+  updateSidebarUser(); uaMenu(true);
+}
+function openUaAdd(email, aviso) { const g = document.getElementById("auth-gate"); if (!g) return;
+  document.querySelector(".fin-root").classList.remove("nav-open");
+  g.innerHTML = `<div class="auth-overlay"><div class="auth-card"><div class="auth-brand">${ic("wallet", 26)}</div><h2>${email ? "Entrar de novo" : "Adicionar outra conta"}</h2>
+    <p>${_esc(aviso || "Entre uma vez com o e-mail e a senha da outra conta. Depois disso, é só clicar no seu nome para trocar — sem senha. Os dados de cada conta continuam separados.")}</p>
+    <form data-ua-form>
+      <input type="email" data-ua-email placeholder="E-mail da outra conta" autocomplete="off" value="${attr(email || "")}" required>
+      <input type="password" data-ua-pass placeholder="Senha" autocomplete="off" required>
+      <button class="auth-btn" type="submit">Vincular e entrar</button>
+    </form>
+    <p class="auth-msg" data-ua-msg></p>
+    <button class="auth-btn ghost" data-ua-cancel>Cancelar</button></div></div>`;
+  const inp = g.querySelector(email ? "[data-ua-pass]" : "[data-ua-email]"); if (inp) setTimeout(() => inp.focus(), 0);
+}
+async function submitUaAdd() {
+  const em = document.querySelector("[data-ua-email]"), pw = document.querySelector("[data-ua-pass]"), msgEl = document.querySelector("[data-ua-msg]");
+  const email = em ? em.value.trim() : "", password = pw ? pw.value : "";
+  const diz = (t, cls) => { if (msgEl) { msgEl.textContent = t; msgEl.className = "auth-msg" + (cls ? " " + cls : ""); } };
+  if (!email || !password) return;
+  diz("Conferindo…");
+  let r; try { r = await Store.contaAdicionar(email, password); } catch (e) { r = { error: e }; }
+  if (r.error) {
+    const raw = String(r.error.message || "").toLowerCase();
+    diz(raw === "mesma-conta" ? "Essa é a conta em que você já está." : raw.includes("invalid") ? "E-mail ou senha incorretos." : raw.includes("not confirmed") ? "Essa conta ainda não confirmou o e-mail." : "Não consegui entrar nessa conta. Confira a conexão e tente de novo.", "err");
+    return;
+  }
+  updateSidebarUser();
+  uaTrocar(r.id);
 }
 
 // começo utilizável para um usuário novo: 2 contas zeradas + categorias comuns (BR). Sem lançamentos.

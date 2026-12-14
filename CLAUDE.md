@@ -81,6 +81,27 @@ Frontend estático no **Cloudflare Pages** (CDN, sem cold start) falando **diret
   (`Store.signIn`) segue no `store.js` como recurso de recuperação, fora da UI.
   Obs.: p/ signup sem fricção de e-mail, desligar "Confirm email" no Supabase Auth (senão o app mostra
   "Confirme seu e-mail" após criar conta).
+- **Várias contas no mesmo aparelho — trocar sem senha** (dez/2026; `Store.contas/contaAdicionar/contaTrocar/
+  contaRemover`, UI `ua*` no `app.js`, menu `#ua-menu` que abre ao clicar no usuário da barra lateral). É um
+  **seletor de contas no navegador** (como o do Google), **não** compartilhamento no servidor: `localStorage
+  mc_contas` guarda o par de tokens de cada conta vinculada (`{uid:{email,nome,at,rt}}`, mantido em dia pelo
+  `onAuthStateChange`, porque o refresh troca o token). Vincular = entrar uma vez com e-mail+senha por um
+  **cliente avulso** (`persistSession:false`, `storageKey` próprio) que não derruba a sessão ativa; trocar =
+  `sb.auth.setSession()` + `location.reload()`. RLS, tabelas e sync **não mudaram** — cada conta segue isolada e
+  nada de uma entra nos números da outra (era o pedido: a conta do Airbnb acessível, mas fora da Visão geral
+  pessoal). Vale **por aparelho** (vincula-se uma vez em cada navegador/PWA). Regras que não podem quebrar,
+  porque o cache local (IndexedDB) é de UMA conta por vez: (1) `contaTrocar` só troca depois de **empurrar tudo
+  que está pendente** (`temPendencia()` = `mergeRows(local, lastSynced, null).push` vazio; senão devolve
+  `"pendente"` e fica onde está) — o snapshot da conta que sai é descartado; (2) **`_congelado`**: no instante em
+  que o uid logado muda com o app aberto (troca aqui ou em outra aba — o supabase-js propaga a sessão entre abas,
+  e há um `{troca:true}` no BroadcastChannel de reforço), `saveSnapshot`/`sync` viram no-op e a página recarrega;
+  sem isso o modelo em memória de uma conta seria gravado e empurrado na outra; (3) token guardado que caducou
+  (ex.: "Sair" em outro aparelho é global) → `"expirada"`, a UI pede a senha de novo; falha de rede **não**
+  descarta o token; (4) **"Sair" vale pro aparelho**: encerra e apaga todas as contas vinculadas ali. Avatar
+  ganha cor por conta (`uaCor`, `.avatar.c1..c4`) quando há mais de uma. Testes: `t_contas.js` (store real ×
+  Supabase falso com 2 usuários e RLS simulado) e `t_ui.js` (jsdom). Alternativa descartada por ora: delegação
+  no servidor (tabela de acesso + RLS `user_id in (…)` + "agir como") — funcionaria em qualquer aparelho sem
+  vincular, mas mexe no RLS e no motor de sync de todas as tabelas.
 - **Onboarding de usuário novo**: se o servidor está vazio (0 contas, `isRemoteEmpty` checa `accounts`),
   `boot()` semeia `defaultSeedModel()` — 2 contas zeradas (Conta Corrente, Carteira) + categorias comuns
   BR, sem lançamentos. Além disso, `ensureSeeded()` (no boot, após `applyModel`) faz **self-heal**: se o

@@ -218,6 +218,81 @@
   // velho em memória. Por isso o sync chama isto: avisar o app local é obrigatório, não opcional.
   function notifyStale() { if (_staleCb) { try { _staleCb(); } catch (e) {} } }
 
+  // ---------------------------------------------------------------- contas neste aparelho
+  // Um mesmo navegador pode guardar a sessão de MAIS DE UMA conta (ex.: a pessoal e a do Airbnb) e
+  // trocar entre elas sem digitar a senha de novo — como o seletor de contas do Google. Nada muda no
+  // servidor: cada conta continua isolada pelo RLS e os dados nunca se misturam. O que fica guardado
+  // é o par de tokens de cada sessão (o mesmo que o supabase-js já guarda pra conta ativa).
+  // Regras que não podem quebrar (o cache local é de UMA conta por vez):
+  //  - trocar só depois de empurrar tudo que está pendente (o snapshot da conta que sai é descartado);
+  //  - no instante em que o usuário logado muda, esta aba CONGELA (não grava nem sincroniza) e
+  //    recarrega — senão o modelo em memória de uma conta seria gravado/empurrado na outra.
+  const CONTAS_KEY = "mc_contas";
+  let _congelado = false, _trocando = false;
+  function contasLer() { try { return JSON.parse(localStorage.getItem(CONTAS_KEY) || "{}") || {}; } catch (e) { return {}; } }
+  function contasGravar(m) { try { localStorage.setItem(CONTAS_KEY, JSON.stringify(m)); } catch (e) {} }
+  function contaGuardar(session) {
+    if (!session || !session.user || !session.refresh_token) return;
+    const m = contasLer(), u = session.user, meta = u.user_metadata || {};
+    m[u.id] = { id: u.id, email: u.email || "", nome: meta.full_name || meta.name || "", at: session.access_token, rt: session.refresh_token };
+    contasGravar(m);
+  }
+  function contas() {
+    return Object.values(contasLer()).map((c, i) => ({ id: c.id, email: c.email, nome: c.nome, atual: c.id === userId, expirada: !c.rt, pos: i }));
+  }
+  function clienteAvulso() {
+    return window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "mc-avulso-" + Date.now() } });
+  }
+  // vincula outra conta a este aparelho SEM derrubar a sessão atual (cliente à parte, que não persiste)
+  async function contaAdicionar(email, password) {
+    const { data, error } = await clienteAvulso().auth.signInWithPassword({ email, password });
+    if (error || !data || !data.session) return { error: error || new Error("sem sessão") };
+    if (data.session.user.id === userId) return { error: new Error("mesma-conta") };
+    contaGuardar(data.session);
+    return { id: data.session.user.id };
+  }
+  async function contaRemover(uid) {
+    const m = contasLer(), c = m[uid];
+    if (!c || uid === userId) return;
+    delete m[uid]; contasGravar(m);
+    // encerra aquela sessão no servidor também (só ela — scope local), sem depender disso
+    if (c.rt) { try { const t = clienteAvulso(); const r = await t.auth.setSession({ access_token: c.at, refresh_token: c.rt }); if (!r.error) await t.auth.signOut({ scope: "local" }); } catch (e) {} }
+  }
+  async function temPendencia() {
+    const model = await readSnapshot(); if (!model) return false;
+    const base = (await kvGet("lastSynced")) || {};
+    const { push } = mergeRows(modelToRows(model), base, null);
+    return TABLES.some((t) => (push[t] || []).length);
+  }
+  // troca a conta ativa. Devolve {ok:true} (quem chamou recarrega a página) ou {error:<motivo>}:
+  // "offline" · "pendente" (há alteração que não subiu) · "expirada" (precisa da senha de novo)
+  async function contaTrocar(uid) {
+    const c = contasLer()[uid];
+    if (!c || uid === userId) return { error: "desconhecida" };
+    if (!c.rt) return { error: "expirada", email: c.email };
+    if (!navigator.onLine) return { error: "offline" };
+    for (let i = 0; i < 8; i++) {
+      try { await sync(); } catch (e) {}
+      if (!syncing && !(await temPendencia())) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    if (await temPendencia()) return { error: "pendente" };
+    _congelado = true; _trocando = true; stopAutoSync(); clearTimeout(syncSched);
+    let r;
+    try { r = await sb.auth.setSession({ access_token: c.at, refresh_token: c.rt }); } catch (e) { r = { error: e }; }
+    if (r.error || !r.data || !r.data.session) {
+      _congelado = false; _trocando = false; startAutoSync();
+      const st = r.error && r.error.status;
+      if (!st || st >= 500) return { error: "offline" };           // falha de rede: a sessão guardada segue valendo
+      const m = contasLer(); if (m[uid]) { m[uid].rt = ""; m[uid].at = ""; contasGravar(m); }
+      return { error: "expirada", email: c.email };
+    }
+    contaGuardar(r.data.session);
+    try { await kvDel("snapshot"); await kvDel("cursor"); await kvDel("lastSynced"); await kvDel("uid"); } catch (e) {}
+    try { if (_bc) _bc.postMessage({ troca: true }); } catch (e) {}
+    return { ok: true };
+  }
+
   async function init() {
     idb = await openIDB();
     // auto-reparo: se o snapshot local foi criado por uma versão com bug de sync, descarta p/
@@ -227,9 +302,18 @@
       await kvSet("syncVersion", SYNC_VERSION);
     }
     _snapVer = (await kvGet("snapVersion")) || 0;
-    try { _bc = new BroadcastChannel("meucaixa-sync"); _bc.onmessage = (e) => { const v = e && e.data && e.data.v; if (v && v > _snapVer) { _snapVer = v; if (_staleCb) _staleCb(); } }; } catch (e) {}
+    try { _bc = new BroadcastChannel("meucaixa-sync"); _bc.onmessage = (e) => { if (e && e.data && e.data.troca) { _congelado = true; stopAutoSync(); try { location.reload(); } catch (x) {} return; } const v = e && e.data && e.data.v; if (v && v > _snapVer) { _snapVer = v; if (_staleCb) _staleCb(); } }; } catch (e) {}
     sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "pkce" } });
     sb.auth.onAuthStateChange((_evt, session) => {
+      const novo = session && session.user ? session.user.id : null;
+      if (session) contaGuardar(session); // mantém os tokens guardados em dia (o refresh os troca)
+      if (userId && novo && novo !== userId) {
+        // a conta logada MUDOU com o app aberto (troca feita aqui ou em outra aba): o modelo em memória
+        // é da conta anterior. Congela tudo e recarrega; quem iniciou a troca recarrega por conta própria.
+        _congelado = true; stopAutoSync(); clearTimeout(syncSched);
+        if (!_trocando) { try { location.reload(); } catch (e) {} }
+        return;
+      }
       user = session ? session.user : null;
       userId = user ? user.id : null;
       authCbs.forEach((cb) => cb(!!userId));
@@ -237,6 +321,7 @@
     const { data } = await sb.auth.getSession();
     user = data.session ? data.session.user : null;
     userId = user ? user.id : null;
+    if (data.session) contaGuardar(data.session);
     if (userId) startAutoSync();
     return { authed: !!userId };
   }
@@ -285,6 +370,11 @@
     // limpa o cache local do usuário — o snapshot é por-aparelho; sem isso o PRÓXIMO usuário a
     // logar neste navegador carregaria os dados de quem saiu (vazamento entre contas).
     try { await kvDel("snapshot"); await kvDel("cursor"); await kvDel("lastSynced"); await kvDel("uid"); } catch (e) {}
+    // "Sair" vale pro aparelho: encerra também as outras contas vinculadas aqui (não deixa sessão de
+    // ninguém guardada num navegador de onde o usuário disse que saiu)
+    const outras = Object.keys(contasLer()).filter((id) => id !== userId);
+    for (const id of outras) { try { await contaRemover(id); } catch (e) {} }
+    try { localStorage.removeItem(CONTAS_KEY); } catch (e) {}
     await sb.auth.signOut(); userId = null; user = null;
   }
 
@@ -314,6 +404,7 @@
   // reconhecer gravação SEM mudança e não fazer nada — ver o pingue-pongue entre abas lá embaixo.
   let _snapJson = null;
   async function saveSnapshot(model) {
+    if (_congelado) return; // conta trocada: este modelo em memória é de outro usuário
     if (!_staleCb) _pendingApply = 0; // sem quem avisar, travar a gravação só perderia dados
     if (_pendingApply) {
       // o sync trouxe estado do servidor que o app ainda não aplicou. Gravar o modelo em memória
@@ -400,7 +491,7 @@
   // servidor com um valor local obsoleto (o "push fantasma" que zerava/revertia dados no reload).
   // Retorna {pulled:bool, model?} — model presente quando o estado local mudou e o app deve reaplicar.
   async function sync() {
-    if (!userId || syncing || !navigator.onLine) return { pulled: false };
+    if (!userId || syncing || _congelado || !navigator.onLine) return { pulled: false };
     syncing = true;
     try {
       const model = await readSnapshot();
@@ -442,6 +533,7 @@
       }
       if (tombs < BULK_DEL_MAX) _bulkDelOk = false;
 
+      if (_congelado) return { pulled: false };
       // 3) PUSH das edições genuínas (inclui tombstones de exclusão).
       let pushed = false;
       for (const t of TABLES) {
@@ -454,6 +546,7 @@
 
       // 4) Persistência local. Guarda anti-corrida: se o snapshot mudou DURANTE o sync (edição do
       // usuário / outra aba), não aplica o merge nem avança o cursor — reconcilia no próximo ciclo.
+      if (_congelado) return { pulled: false };
       const latest = await readSnapshot();
       const latestRows = latest ? modelToRows(latest) : localRows;
       const localUnchanged = JSON.stringify(latestRows) === JSON.stringify(localRows);
@@ -547,6 +640,7 @@
   window.Store = {
     diag,
     init, onAuth, onStale, isAuthed, signIn, signInWithGoogle, signInPassword, signUpPassword, setPassword, updateName, fetchAudit, isAdmin, adminOverview, signOut,
+    contas, contaAdicionar, contaTrocar, contaRemover,
     loadSnapshot, saveSnapshot, sync, isRemoteEmpty, seed, uploadDoc, docSignedUrl, deleteDoc,
     get userId() { return userId; },
     get user() { return user; },
