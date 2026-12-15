@@ -799,7 +799,7 @@ referência). `naoRec` é resto da 1ª versão (recorrente × não recorrente), 
   no piso, reduz o detalhe (lançamento → sub → categoria).
 - **Testar:** jsdom como o resto (stub do Store + `applyModel`); canvas/PDF só no **Chrome headless** — gerar o
   blob, despejar em base64 num `<pre>` (`--dump-dom`) e conferir com `pdfinfo`/`pdftoppm`.
-- **Conta em produção**: login `airbnb@meucaixa.pages.dev` (conta dedicada do imóvel; extrato = Mercado Pago de
+- **Conta em produção**: login próprio, separado do pessoal (conta dedicada do imóvel; extrato = Mercado Pago de
   terceiro). ⚠️ Os PDFs de extrato do Mercado Pago têm o **mesmo nome de arquivo** pra qualquer conta — importar o
   do Airbnb na conta pessoal faz tudo parecer "não lançado" (aconteceu em 14/12/2026). Confira o titular no
   cabeçalho antes de suspeitar de perda de dados.
@@ -835,6 +835,13 @@ Claude (Configurações → Conectores, pelo site; depois vale no celular) e per
   ⚠️ As regras de cálculo estão **duplicadas** do `app.js`/`temporada.js` (transferência não conta, reembolso abate,
   categoria "fora do mês", caixa da carteira = saldo + compras/vendas, noites por mês): mudou lá, mude aqui.
   Carteira de ativos sai **a custo**, não a mercado (não há cotação no servidor) — a resposta avisa.
+- **Estado (15/12/2026)**: a conta pessoal do dono está conectada ao Claude e funcionando (consentimento + sessão
+  OAuth conferidos em `auth.oauth_consents` / `auth.sessions.oauth_client_id`); a do Airbnb ainda não (`/mcp/airbnb`).
+- **Eficiência — pendente**: `buscar_lancamentos` sem período e `visao_geral` baixam **todos** os lançamentos da conta
+  (3,4 mil linhas = 4 requisições, ~800 KB e ~290 KB) e filtram na Function; `resumo_mes`/`relatorio_temporada` já
+  pedem só o período. Não custa nada no plano gratuito, mas fica perto do limite de CPU do Cloudflare free e cresce com
+  o histórico. Caminho: função SQL `security invoker` (o RLS segue valendo) que filtra, conta e soma no banco, e uma
+  consulta de "última data por conta". `rest()` tem teto de 20 mil linhas por tabela.
 - **`sw.js` ignora `/oauth`, `/mcp`, `/api`, `/.well-known`**: toda navegação era gravada como `index.html` do cache
   offline, então abrir a tela de autorização substituiria o shell do app.
 - **Testar**: `wrangler pages dev` numa cópia + token de verdade de um usuário de teste
