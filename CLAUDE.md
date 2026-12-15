@@ -816,7 +816,7 @@ Claude (Configurações → Conectores, pelo site; depois vale no celular) e per
 - **Transporte**: Streamable HTTP **sem estado**, JSON-RPC escrito à mão (sem SDK): `initialize`, `tools/list`,
   `tools/call`, `ping`; notificação → 202; GET/DELETE → 405. Pages Function comum, sem KV nem segredo.
 - **Login = OAuth 2.1 do próprio Supabase Auth** (recurso "OAuth Server", beta). Cadeia: `/mcp` sem token → 401 com
-  `WWW-Authenticate: Bearer resource_metadata=…` → `functions/.well-known/oauth-protected-resource(.js|/mcp.js)`
+  `WWW-Authenticate: Bearer resource_metadata=…` → `functions/.well-known/oauth-protected-resource/[[path]].js`
   aponta o Supabase como servidor de autorização → o Supabase manda o usuário pra **`/oauth/consent`**
   (`oauth/consent.html`, página avulsa fora do SPA) com `?authorization_id=` → a página usa a sessão já aberta no
   navegador (ou pede e-mail+senha), mostra **quem pede** e **qual conta** e chama
@@ -824,6 +824,11 @@ Claude (Configurações → Conectores, pelo site; depois vale no celular) e per
   `auth.oauth.*`). Depende de configuração no painel do Supabase que só o **usuário** faz: Authentication → OAuth
   Server → ligar, Authorization Path `/oauth/consent`, e registrar o cliente do Claude (redirect
   `https://claude.ai/api/mcp/auth_callback`) **ou** ligar o registro dinâmico.
+- **Segunda conta = segundo endereço**: `functions/mcp/[conta].js` reexporta o mesmo servidor em `/mcp/<apelido>`
+  (ex.: `/mcp/airbnb`), pra cadastrar no Claude um conector por conta. O apelido é só rótulo — a conta enxergada é a
+  do login usado ao autorizar. O `resource` do metadata (`functions/.well-known/oauth-protected-resource/[[path]].js`,
+  catch-all que também atende a raiz) devolve exatamente o caminho pedido. Supabase configurado em 15/12/2026: Site
+  URL `https://meucaixa.pages.dev`, OAuth Server ligado, app "Claude" (cliente público, registro dinâmico desligado).
 - **Sem chave de serviço**: a Function só **repassa o token do usuário** ao PostgREST; quem isola os dados é o RLS de
   sempre. O conector enxerga **uma conta por login** (a pessoal e a do Airbnb são conexões separadas).
 - **Só leitura** — `visao_geral`, `buscar_lancamentos`, `resumo_mes`, `listar_categorias`, `relatorio_temporada`.

@@ -269,9 +269,10 @@ const jsonH = { "content-type": "application/json", "cache-control": "no-store",
 const ok = (id, result) => ({ jsonrpc: "2.0", id, result });
 const fail = (id, code, message) => ({ jsonrpc: "2.0", id: id === undefined ? null : id, error: { code, message } });
 function naoAutorizado(request) {
-  const origin = new URL(request.url).origin;
+  const u = new URL(request.url), origin = u.origin;
+  const caminho = /^\/mcp(\/[a-z0-9_-]{1,40})?$/i.test(u.pathname) ? u.pathname : "/mcp"; // /mcp ou /mcp/<apelido>
   return new Response(JSON.stringify({ error: "unauthorized", error_description: "Conecte sua conta do MeuCaixa para usar este conector." }), {
-    status: 401, headers: Object.assign({}, jsonH, { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` }),
+    status: 401, headers: Object.assign({}, jsonH, { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource${caminho}"` }),
   });
 }
 async function handle(msg, token) {
