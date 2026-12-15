@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>MeuCaixa — autorizar conexão</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  :root{--bg:#F5F2EA;--card:#fff;--ink:#1F1F17;--sub:#6B6B5C;--border:#E2DDCF;--brand:#A8823C;--neg:#C24A38;--soft:#FAF8F2}
+  @media (prefers-color-scheme:dark){:root{--bg:#14140E;--card:#1D1D15;--ink:#ECE9DD;--sub:#9A9A88;--border:#33332A;--brand:#C9A257;--neg:#E0705E;--soft:#23231A}}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .card{width:100%;max-width:420px;background:var(--card);border:1px solid var(--border);border-radius:18px;padding:30px 26px;box-shadow:0 20px 50px rgba(0,0,0,.14)}
+  .brand{width:54px;height:54px;border-radius:15px;background:rgba(168,130,60,.16);color:var(--brand);display:grid;place-items:center;margin:0 auto 14px}
+  h1{font-size:19px;margin:0 0 6px;text-align:center}
+  p{margin:0 0 14px;color:var(--sub);font-size:13.5px}
+  .lead{text-align:center}
+  .box{background:var(--soft);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin:0 0 14px;font-size:13.5px}
+  .box b{display:block;color:var(--ink);font-size:14px;word-break:break-word}
+  .box span{color:var(--sub);font-size:12px;word-break:break-all}
+  .lbl{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--sub);margin:0 0 4px}
+  ul{margin:0 0 16px;padding-left:18px;color:var(--sub);font-size:13.5px}
+  li{margin-bottom:4px}
+  form{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
+  input{width:100%;font:inherit;padding:12px 14px;border:1px solid var(--border);border-radius:11px;background:var(--soft);color:var(--ink)}
+  input:focus{outline:none;border-color:var(--brand)}
+  button{font:inherit;font-weight:600;width:100%;padding:12px;border-radius:11px;border:1px solid transparent;cursor:pointer}
+  .go{background:var(--brand);color:#fff}
+  .no{background:transparent;border-color:var(--border);color:var(--sub);margin-top:8px}
+  .link{background:none;border:0;padding:0;width:auto;color:var(--brand);font-weight:600;font-size:12.5px}
+  button[disabled]{opacity:.6;cursor:default}
+  .msg{font-size:13px;min-height:18px;margin:10px 0 0;text-align:center}
+  .msg.err{color:var(--neg)}
+</style>
+</head>
+<body>
+<main class="card" id="card"><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg></div>
+<div id="body"><h1>Carregando…</h1></div></main>
+<script src="/vendor/supabase.js"></script>
+<script>
+// Tela de AUTORIZAÇÃO do conector (OAuth 2.1 do Supabase Auth). O Supabase manda o usuário pra cá com
+// ?authorization_id=…; aqui ele confere QUEM está pedindo acesso e em nome de QUAL conta, e aprova ou nega.
+// Quem emite o token é o Supabase — esta página só mostra o pedido e registra a decisão.
+(function () {
+  const SB_URL = "https://umvtbondcihigdltspub.supabase.co";
+  const SB_KEY = "sb_publishable_Yw6ISMmrN_ovWPbfIEpt-w_hPauW78Y";
+  const el = document.getElementById("body");
+  const id = new URLSearchParams(location.search).get("authorization_id") || "";
+  const h = (tag, attrs, kids) => { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => { if (k === "text") e.textContent = v; else if (k === "class") e.className = v; else e.setAttribute(k, v); }); (kids || []).forEach((c) => e.appendChild(c)); return e; };
+  const show = (...nodes) => { el.replaceChildren(...nodes); };
+  const aviso = (titulo, texto) => show(h("h1", { text: titulo }), h("p", { class: "lead", text: texto }));
+  if (!window.supabase) return aviso("Não consegui carregar", "Confira a conexão e recarregue a página.");
+  if (!id) return aviso("Link incompleto", "Esta página só funciona quando aberta pelo aplicativo que está pedindo acesso (ex.: o Claude).");
+  // mesma configuração do app → enxerga a sessão que já está aberta neste navegador
+  const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: false, detectSessionInUrl: false, flowType: "pkce" } });
+
+  async function api(path, token, body) {
+    const r = await fetch(SB_URL + "/auth/v1/oauth/authorizations/" + encodeURIComponent(id) + path, {
+      method: body ? "POST" : "GET",
+      headers: Object.assign({ apikey: SB_KEY, authorization: "Bearer " + token }, body ? { "content-type": "application/json" } : {}),
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let j = null; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) { const err = new Error((j && (j.msg || j.error_description || j.message)) || ("erro " + r.status)); err.status = r.status; throw err; }
+    return j || {};
+  }
+  const seguir = (url) => { if (/^https:\/\//i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)[:/]/i.test(url)) location.href = url; else aviso("Endereço de retorno inválido", "O pedido aponta para um endereço que não é seguro. Nada foi autorizado."); };
+
+  function telaLogin(msg) {
+    const email = h("input", { type: "email", placeholder: "E-mail", autocomplete: "username", required: "" });
+    const senha = h("input", { type: "password", placeholder: "Senha", autocomplete: "current-password", required: "" });
+    const btn = h("button", { class: "go", type: "submit", text: "Entrar" });
+    const m = h("p", { class: "msg" + (msg ? " err" : ""), text: msg || "" });
+    const f = h("form", {}, [email, senha, btn]);
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault(); btn.disabled = true; m.className = "msg"; m.textContent = "Entrando…";
+      const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: senha.value });
+      if (error) { btn.disabled = false; m.className = "msg err"; m.textContent = "E-mail ou senha incorretos."; return; }
+      carregar();
+    });
+    show(h("h1", { text: "Entre no MeuCaixa" }), h("p", { class: "lead", text: "Para conectar um aplicativo, primeiro entre na conta do MeuCaixa que ele vai poder consultar." }), f, m);
+    setTimeout(() => email.focus(), 0);
+  }
+
+  async function carregar() {
+    let sess = null;
+    try { const r = await sb.auth.getSession(); sess = r.data.session; if (sess && sess.expires_at && sess.expires_at * 1000 < Date.now() + 30000) { const rr = await sb.auth.refreshSession(); sess = rr.data.session; } } catch (e) {}
+    if (!sess) return telaLogin();
+    let det;
+    try { det = await api("", sess.access_token); }
+    catch (e) {
+      if (e.status === 401) return telaLogin("Sua sessão expirou. Entre de novo.");
+      return aviso("Pedido inválido ou vencido", "Não consegui abrir este pedido de acesso (" + e.message + "). Volte ao aplicativo e tente conectar de novo.");
+    }
+    if (det.redirect_url && !det.authorization_id) return seguir(det.redirect_url); // já autorizado antes
+    const cli = det.client || {}, nome = cli.name || cli.client_name || "Um aplicativo";
+    let host = ""; try { host = new URL(det.redirect_uri || "").host; } catch (e) {}
+    const m = h("p", { class: "msg" });
+    const sim = h("button", { class: "go", type: "button", text: "Autorizar" }), nao = h("button", { class: "no", type: "button", text: "Negar" });
+    const trocar = h("button", { class: "link", type: "button", text: "Usar outra conta" });
+    const decide = async (action) => {
+      sim.disabled = nao.disabled = true; m.className = "msg"; m.textContent = action === "approve" ? "Autorizando…" : "Cancelando…";
+      try { const r = await api("/consent", sess.access_token, { action }); if (r.redirect_url) return seguir(r.redirect_url); throw new Error("sem endereço de retorno"); }
+      catch (e) { sim.disabled = nao.disabled = false; m.className = "msg err"; m.textContent = "Não deu certo (" + e.message + "). Tente de novo."; }
+    };
+    sim.addEventListener("click", () => decide("approve")); nao.addEventListener("click", () => decide("deny"));
+    trocar.addEventListener("click", () => telaLogin()); // entrar com outra conta substitui a sessão deste navegador (o app aberto recarrega nela)
+    show(
+      h("h1", { text: "Conectar ao MeuCaixa" }),
+      h("p", { class: "lead", text: "Confira o pedido antes de autorizar." }),
+      h("div", { class: "box" }, [h("div", { class: "lbl", text: "Quem está pedindo" }), h("b", { text: nome }), h("span", { text: host ? "retorna para " + host : "" })]),
+      h("div", { class: "box" }, [h("div", { class: "lbl", text: "Conta que será acessada" }), h("b", { text: (sess.user && sess.user.email) || "sua conta" }), trocar]),
+      h("ul", {}, [
+        h("li", { text: "Vai poder consultar contas, saldos, lançamentos e categorias desta conta." }),
+        h("li", { text: "O conector do MeuCaixa só lê. Ainda assim, a autorização vale como um acesso em seu nome — só autorize aplicativos em que você confia." }),
+        h("li", { text: "Outras contas do MeuCaixa (de outro login) não são acessadas." }),
+      ]),
+      sim, nao, m
+    );
+  }
+  carregar();
+})();
+</script>
+</body>
+</html>

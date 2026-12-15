@@ -810,6 +810,36 @@ referência). `naoRec` é resto da 1ª versão (recorrente × não recorrente), 
   se um sync terminasse antes, o app adotava o estado do servidor e a sub nova sumia da árvore. Agora grava na
   hora e `catsNovasRepor()` (no `onStale`) recoloca a recém-criada por até 30s.
 
+## Conector MCP (Claude consulta a conta) — `functions/mcp.js` + `oauth/consent.html`
+Servidor **MCP remoto** em `https://meucaixa.pages.dev/mcp` pra adicionar como **conector personalizado** no
+Claude (Configurações → Conectores, pelo site; depois vale no celular) e perguntar sobre as contas em qualquer chat.
+- **Transporte**: Streamable HTTP **sem estado**, JSON-RPC escrito à mão (sem SDK): `initialize`, `tools/list`,
+  `tools/call`, `ping`; notificação → 202; GET/DELETE → 405. Pages Function comum, sem KV nem segredo.
+- **Login = OAuth 2.1 do próprio Supabase Auth** (recurso "OAuth Server", beta). Cadeia: `/mcp` sem token → 401 com
+  `WWW-Authenticate: Bearer resource_metadata=…` → `functions/.well-known/oauth-protected-resource(.js|/mcp.js)`
+  aponta o Supabase como servidor de autorização → o Supabase manda o usuário pra **`/oauth/consent`**
+  (`oauth/consent.html`, página avulsa fora do SPA) com `?authorization_id=` → a página usa a sessão já aberta no
+  navegador (ou pede e-mail+senha), mostra **quem pede** e **qual conta** e chama
+  `GET/POST {SB}/auth/v1/oauth/authorizations/{id}[/consent]` por `fetch` (o `vendor/supabase.js` é antigo e não tem
+  `auth.oauth.*`). Depende de configuração no painel do Supabase que só o **usuário** faz: Authentication → OAuth
+  Server → ligar, Authorization Path `/oauth/consent`, e registrar o cliente do Claude (redirect
+  `https://claude.ai/api/mcp/auth_callback`) **ou** ligar o registro dinâmico.
+- **Sem chave de serviço**: a Function só **repassa o token do usuário** ao PostgREST; quem isola os dados é o RLS de
+  sempre. O conector enxerga **uma conta por login** (a pessoal e a do Airbnb são conexões separadas).
+- **Só leitura** — `visao_geral`, `buscar_lancamentos`, `resumo_mes`, `listar_categorias`, `relatorio_temporada`.
+  ⚠️ As regras de cálculo estão **duplicadas** do `app.js`/`temporada.js` (transferência não conta, reembolso abate,
+  categoria "fora do mês", caixa da carteira = saldo + compras/vendas, noites por mês): mudou lá, mude aqui.
+  Carteira de ativos sai **a custo**, não a mercado (não há cotação no servidor) — a resposta avisa.
+- **`sw.js` ignora `/oauth`, `/mcp`, `/api`, `/.well-known`**: toda navegação era gravada como `index.html` do cache
+  offline, então abrir a tela de autorização substituiria o shell do app.
+- **Testar**: `wrangler pages dev` numa cópia + token de verdade de um usuário de teste
+  (`POST {SB}/auth/v1/token?grant_type=password`) → `curl -X POST /mcp -H "authorization: Bearer …"`. Um token de
+  sessão comum vale igual ao do OAuth pro PostgREST.
+- **Próximo passo combinado com o usuário (não feito)**: escrever pelo conector **sem lançar** — mandar um extrato
+  pro Claude e ele deixar os itens numa **fila "a conciliar"** que o app abre depois (com conta detectada e sugestões
+  melhores, principalmente **transferência entre contas**, que o app quase nunca sugere). Exige uma tabela própria
+  pra fila (o estado da conciliação hoje vive só em memória) — não gravar direto em `transactions`.
+
 ## Mapa de arquivos
 `index.html` (shell + scripts) · `app.js` (toda a lógica/telas) · `temporada.js` (relatório de temporada/Airbnb, opcional por conta) · `imoveis.js` (módulo Imóveis de renda —
 script clássico carregado ANTES do `app.js`, escopo global compartilhado; `viewImoveis`, helpers `imv*`) ·
@@ -817,5 +847,5 @@ script clássico carregado ANTES do `app.js`, escopo global compartilhado; `view
 `vendor/pdf.min.js` + `vendor/pdf.worker.min.js` (pdf.js, leitura de PDF na importação — extrato Mercado
 Pago, **fatura de cartão do BB** e B3) ·
 `functions/api/history/[ticker].js` (Pages Function serverless: histórico de cotação p/ a Visão
-patrimonial) · `manifest.json` + `sw.js` + `icons/` (PWA) · `gerar_dados.py`→`dados.js` (seed local,
+patrimonial) · `functions/mcp.js` + `functions/.well-known/` + `oauth/consent.html` (conector MCP do Claude) · `manifest.json` + `sw.js` + `icons/` (PWA) · `gerar_dados.py`→`dados.js` (seed local,
 gitignored) · `arq_exemplo/` + `*.xlsx` (PDFs/planilhas de extrato com dados reais — **gitignored**).

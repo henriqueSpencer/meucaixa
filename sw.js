@@ -1,6 +1,6 @@
 /* Service worker do MeuCaixa — carrega o app offline (o shell). Os dados vêm do IndexedDB (store.js),
  * não daqui. Requisições ao Supabase (cross-origin) passam direto pela rede, nunca são cacheadas. */
-const CACHE = "meucaixa-v14";
+const CACHE = "meucaixa-v15";
 const SHELL = ["./", "./index.html", "./manifest.json", "./favicon.ico", "./vendor/supabase.js", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -20,6 +20,9 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return; // Supabase e afins → rede direto
+  // páginas/rotas que NÃO são o app (tela de autorização do conector, servidor MCP, API): rede direto.
+  // Sem isto, navegar pra /oauth/consent gravaria aquela página por cima do "index.html" do cache offline.
+  if (/^\/(oauth|mcp|api|\.well-known)(\/|$)/.test(url.pathname)) return;
 
   // navegação (HTML): network-first, cai no shell cacheado quando offline
   if (req.mode === "navigate") {
